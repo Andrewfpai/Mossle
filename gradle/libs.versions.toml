@@ -10,6 +10,7 @@ sqlite = "2.5.1"
 kotlinx-coroutines = "1.9.0"
 kotlinx-datetime = "0.6.1"
 ktor = "3.0.1"
+play-services-auth = "21.3.0"
 kotlinx-serialization = "1.7.3"
 
 android-compileSdk = "35"
@@ -27,6 +28,7 @@ kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
+play-services-auth = { module = "com.google.android.gms:play-services-auth", version.ref = "play-services-auth" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

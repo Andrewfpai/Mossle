@@ -13,15 +13,12 @@ import io.ktor.http.Url
 import io.ktor.http.contentType
 import kotlinx.coroutines.CancellationException
 
-/** Where cloud backups go: a WebDAV folder, such as Jianguoyun's. The password lives in [com.personal.finance.data.SecretStore]. */
-data class WebDavConfig(val server: String, val user: String) {
+/** Backups to a WebDAV folder (Nextcloud, a home NAS…). The password lives in [com.personal.finance.data.SecretStore]. */
+data class WebDavConfig(val server: String, val user: String) : CloudConfig {
     /** The server address with exactly one trailing slash. */
     val base: String get() = server.trim().trimEnd('/') + "/"
 
     companion object {
-        /** Jianguoyun (坚果云): free, works in mainland China without a VPN. */
-        const val JIANGUOYUN = "https://dav.jianguoyun.com/dav/"
-
         /** Why this address can't be used, or null. Plain http is only allowed for a computer on this network (testing). */
         fun problem(server: String): String? {
             val url = runCatching { Url(server.trim()) }.getOrNull() ?: return "That doesn't look like a web address"
@@ -38,20 +35,20 @@ data class WebDavConfig(val server: String, val user: String) {
 
 /**
  * Just enough WebDAV for backups: check the login, make the app's folder, upload a file and read it back.
- * Every call returns a [WebDavResult] instead of throwing, with a message the user can act on.
+ * Every call returns a [CloudResult] instead of throwing, with a message the user can act on.
  */
 class WebDavClient(private val http: HttpClient) {
 
-    suspend fun check(config: WebDavConfig, password: String): WebDavResult = call {
+    suspend fun check(config: WebDavConfig, password: String): CloudResult = call {
         val r = send(config, password, PROPFIND, config.base) { header("Depth", "0") }
         when {
-            r.status.value == 207 || r.status.value in 200..299 -> WebDavResult.Ok
+            r.status.value == 207 || r.status.value in 200..299 -> CloudResult.Ok
             else -> failure(r)
         }
     }
 
     /** Uploads [text] to [FOLDER]/[name], making the folder first if it isn't there yet. */
-    suspend fun put(config: WebDavConfig, password: String, name: String, text: String): WebDavResult = call {
+    suspend fun put(config: WebDavConfig, password: String, name: String, text: String): CloudResult = call {
         val url = config.base + FOLDER + "/" + name
         var r = upload(config, password, url, text)
         if (r.status.value == 404 || r.status.value == 409) {
@@ -59,14 +56,14 @@ class WebDavClient(private val http: HttpClient) {
             if (made.status.value !in 200..299 && made.status.value != 405) return@call failure(made)
             r = upload(config, password, url, text)
         }
-        if (r.status.value in 200..299) WebDavResult.Ok else failure(r)
+        if (r.status.value in 200..299) CloudResult.Ok else failure(r)
     }
 
-    suspend fun get(config: WebDavConfig, password: String, name: String): WebDavResult = call {
+    suspend fun get(config: WebDavConfig, password: String, name: String): CloudResult = call {
         val r = send(config, password, HttpMethod.Get, config.base + FOLDER + "/" + name)
         when {
-            r.status.value in 200..299 -> WebDavResult.Text(r.bodyAsText())
-            r.status.value == 404 -> WebDavResult.Failed("There's no backup in the cloud yet.")
+            r.status.value in 200..299 -> CloudResult.Text(r.bodyAsText())
+            r.status.value == 404 -> CloudResult.Failed("There's no backup in the cloud yet.")
             else -> failure(r)
         }
     }
@@ -89,7 +86,7 @@ class WebDavClient(private val http: HttpClient) {
         extra()
     }
 
-    private fun failure(r: HttpResponse): WebDavResult.Failed = WebDavResult.Failed(
+    private fun failure(r: HttpResponse): CloudResult.Failed = CloudResult.Failed(
         when (r.status.value) {
             401 -> "The account or app password is wrong."
             403 -> "The server refused. Check the app password has read and write access."
@@ -100,25 +97,19 @@ class WebDavClient(private val http: HttpClient) {
         },
     )
 
-    private inline fun call(block: () -> WebDavResult): WebDavResult = try {
+    private inline fun call(block: () -> CloudResult): CloudResult = try {
         block()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        WebDavResult.Failed("Couldn't reach the server. Check the internet connection.")
+        CloudResult.Failed("Couldn't reach the server. Check the internet connection.")
     }
 
     companion object {
         /** The folder the app keeps its backups in. */
-        const val FOLDER = "FinanceApp"
-        const val LATEST = "finance-backup.json"
+        const val FOLDER = "Mossle"
+        const val LATEST = BackupNames.LATEST
         private val PROPFIND = HttpMethod("PROPFIND")
         private val MKCOL = HttpMethod("MKCOL")
     }
-}
-
-sealed interface WebDavResult {
-    data object Ok : WebDavResult
-    data class Text(val text: String) : WebDavResult
-    data class Failed(val message: String) : WebDavResult
 }

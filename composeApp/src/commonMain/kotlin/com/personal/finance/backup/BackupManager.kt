@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.Clock
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -42,14 +43,16 @@ sealed interface CloudStatus {
 }
 
 /**
- * Backups: a file the user saves anywhere, and a copy in their own WebDAV cloud (Jianguoyun) that is
- * kept up to date by itself while the app is open and online: a few seconds after anything changes,
- * the whole backup is uploaded, plus one dated copy per day. Nothing goes to any server of ours.
+ * Backups: a file the user saves anywhere, and a copy in their own cloud (Google Drive's hidden app
+ * folder, or any WebDAV folder) that is kept up to date by itself while the app is open and online:
+ * a few seconds after anything changes, the whole backup is uploaded, plus one dated copy per day.
+ * Nothing goes to any server of ours.
  */
 class BackupManager(
     private val db: AppDatabase,
     private val secrets: SecretStore,
     private val webdav: WebDavClient,
+    private val drive: DriveClient,
     private val connectivity: Connectivity,
     private val scope: CoroutineScope,
     private val clock: Clock = Clock.System,
@@ -62,9 +65,13 @@ class BackupManager(
     /** The last failure, kept in memory only: writing it to the database would count as a change and loop. */
     private val lastError = MutableStateFlow<String?>(null)
 
-    val config: StateFlow<WebDavConfig?> =
-        combine(settings.observe(KEY_SERVER), settings.observe(KEY_USER)) { server, user ->
-            if (server.isNullOrBlank() || user.isNullOrBlank()) null else WebDavConfig(server, user)
+    val config: StateFlow<CloudConfig?> =
+        combine(settings.observe(KEY_PROVIDER), settings.observe(KEY_SERVER), settings.observe(KEY_USER), settings.observe(KEY_DRIVE_EMAIL)) { provider, server, user, email ->
+            when {
+                provider == PROVIDER_DRIVE -> DriveConfig(email?.ifBlank { null })
+                server.isNullOrBlank() || user.isNullOrBlank() -> null
+                else -> WebDavConfig(server, user)
+            }
         }.stateIn(scope, SharingStarted.Eagerly, null)
 
     private val lastAt: Flow<Long?> = settings.observe(KEY_LAST_AT).map { it?.toLongOrNull() }
@@ -90,7 +97,7 @@ class BackupManager(
                 .collectLatest { ready ->
                     if (!ready) return@collectLatest
                     // On failure, try again every few minutes until something changes or it works.
-                    while (backupNow() is WebDavResult.Failed) delay(RETRY_MS)
+                    while (backupNow() is CloudResult.Failed) delay(RETRY_MS)
                 }
         }
     }
@@ -139,32 +146,59 @@ class BackupManager(
 
     // ---------- Cloud ----------
 
-    /** Checks the login, then saves it and backs up straight away. */
-    suspend fun connect(server: String, user: String, password: String): WebDavResult {
+    /** Checks the WebDAV login, then saves it and backs up straight away. */
+    suspend fun connect(server: String, user: String, password: String): CloudResult {
         val cfg = WebDavConfig(server.trim(), user.trim())
         val checked = webdav.check(cfg, password)
-        if (checked !is WebDavResult.Ok) return checked
+        if (checked !is CloudResult.Ok) return checked
+        clearCloud()
         secrets.put(SECRET_PASSWORD, password)
+        settings.put(SettingEntity(KEY_PROVIDER, PROVIDER_WEBDAV))
         settings.put(SettingEntity(KEY_SERVER, cfg.server))
         settings.put(SettingEntity(KEY_USER, cfg.user))
-        // A new place starts empty, so the next backup must upload even if nothing changed here.
-        settings.remove(KEY_LAST_HASH)
-        settings.remove(KEY_DAILY)
-        lastError.value = null
+        withTimeoutOrNull(2_000) { config.first { it == cfg } }
+        return backupNow()
+    }
+
+    /**
+     * Switches backups to Google Drive. Call after the user signed in on screen: this checks Drive
+     * answers, then backs up straight away.
+     */
+    suspend fun connectDrive(): CloudResult {
+        val (checked, email) = drive.check()
+        if (checked !is CloudResult.Ok) return checked
+        clearCloud()
+        settings.put(SettingEntity(KEY_PROVIDER, PROVIDER_DRIVE))
+        if (email != null) settings.put(SettingEntity(KEY_DRIVE_EMAIL, email))
+        withTimeoutOrNull(2_000) { config.first { it is DriveConfig } }
         return backupNow()
     }
 
     /** Stops cloud backups. What is already in the cloud stays there. */
-    suspend fun disconnect() {
+    suspend fun disconnect() = clearCloud()
+
+    /** Forgets the cloud settings. A new place starts empty, so the next backup uploads even if nothing changed here. */
+    private suspend fun clearCloud() {
         secrets.remove(SECRET_PASSWORD)
-        listOf(KEY_SERVER, KEY_USER, KEY_LAST_AT, KEY_LAST_HASH, KEY_DAILY).forEach { settings.remove(it) }
+        listOf(KEY_PROVIDER, KEY_SERVER, KEY_USER, KEY_DRIVE_EMAIL, KEY_LAST_AT, KEY_LAST_HASH, KEY_DAILY).forEach { settings.remove(it) }
         lastError.value = null
     }
 
+    private suspend fun put(cfg: CloudConfig, name: String, text: String): CloudResult = when (cfg) {
+        is DriveConfig -> drive.put(name, text)
+        is WebDavConfig -> secrets.get(SECRET_PASSWORD)?.let { webdav.put(cfg, it, name, text) }
+            ?: CloudResult.Failed("Sign in to the cloud again.")
+    }
+
+    private suspend fun get(cfg: CloudConfig, name: String): CloudResult = when (cfg) {
+        is DriveConfig -> drive.get(name)
+        is WebDavConfig -> secrets.get(SECRET_PASSWORD)?.let { webdav.get(cfg, it, name) }
+            ?: CloudResult.Failed("Sign in to the cloud again.")
+    }
+
     /** Uploads now if anything changed since the last upload (or always, with [force]). */
-    suspend fun backupNow(force: Boolean = false): WebDavResult = lock.withLock {
-        val cfg = config.value ?: return@withLock WebDavResult.Failed("Cloud backup isn't set up.")
-        val password = secrets.get(SECRET_PASSWORD) ?: return@withLock WebDavResult.Failed("Sign in to the cloud again.")
+    suspend fun backupNow(force: Boolean = false): CloudResult = lock.withLock {
+        val cfg = config.value ?: return@withLock CloudResult.Failed("Cloud backup isn't set up.")
         try {
             val data = snapshot()
             val hash = BackupCodec.contentHash(data)
@@ -172,28 +206,28 @@ class BackupManager(
             val needsDaily = settings.observe(KEY_DAILY).first() != today
             if (!force && !needsDaily && hash == settings.observe(KEY_LAST_HASH).first()) {
                 lastError.value = null
-                return@withLock WebDavResult.Ok
+                return@withLock CloudResult.Ok
             }
             uploading.value = true
             val now = clock.now().toEpochMilliseconds()
             val text = BackupCodec.encode(data.copy(exportedAt = now))
-            var result = webdav.put(cfg, password, WebDavClient.LATEST, text)
-            if (result is WebDavResult.Ok && needsDaily) {
-                result = webdav.put(cfg, password, "finance-backup-$today.json", text)
-                if (result is WebDavResult.Ok) settings.put(SettingEntity(KEY_DAILY, today))
+            var result = put(cfg, BackupNames.LATEST, text)
+            if (result is CloudResult.Ok && needsDaily) {
+                result = put(cfg, BackupNames.daily(today), text)
+                if (result is CloudResult.Ok) settings.put(SettingEntity(KEY_DAILY, today))
             }
-            if (result is WebDavResult.Ok) {
+            if (result is CloudResult.Ok) {
                 settings.put(SettingEntity(KEY_LAST_HASH, hash))
                 settings.put(SettingEntity(KEY_LAST_AT, now.toString()))
                 lastError.value = null
-            } else if (result is WebDavResult.Failed) {
+            } else if (result is CloudResult.Failed) {
                 lastError.value = result.message
             }
             result
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            WebDavResult.Failed(e.message ?: "Backup failed").also { lastError.value = it.message }
+            CloudResult.Failed(e.message ?: "Backup failed").also { lastError.value = it.message }
         } finally {
             uploading.value = false
         }
@@ -202,17 +236,20 @@ class BackupManager(
     /** Reads the latest backup from the cloud, to show what it holds before restoring. */
     suspend fun downloadLatest(): BackupData {
         val cfg = config.value ?: throw BackupException("Cloud backup isn't set up.")
-        val password = secrets.get(SECRET_PASSWORD) ?: throw BackupException("Sign in to the cloud again.")
-        return when (val r = webdav.get(cfg, password, WebDavClient.LATEST)) {
-            is WebDavResult.Text -> BackupCodec.decode(r.text)
-            is WebDavResult.Failed -> throw BackupException(r.message)
-            WebDavResult.Ok -> throw BackupException("The cloud sent nothing back.")
+        return when (val r = get(cfg, BackupNames.LATEST)) {
+            is CloudResult.Text -> BackupCodec.decode(r.text)
+            is CloudResult.Failed -> throw BackupException(r.message)
+            CloudResult.Ok -> throw BackupException("The cloud sent nothing back.")
         }
     }
 
     companion object {
         /** Settings that belong to the backup itself: never inside a backup, and kept when restoring. */
         const val BACKUP_PREFIX = "backup_"
+        private const val KEY_PROVIDER = "backup_provider"
+        private const val PROVIDER_DRIVE = "drive"
+        private const val PROVIDER_WEBDAV = "webdav"
+        private const val KEY_DRIVE_EMAIL = "backup_drive_email"
         const val KEY_SERVER = "backup_webdav_server"
         const val KEY_USER = "backup_webdav_user"
         private const val KEY_LAST_AT = "backup_last_at"

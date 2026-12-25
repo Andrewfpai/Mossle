@@ -36,9 +36,12 @@ import com.personal.finance.backup.BackupData
 import com.personal.finance.backup.BackupException
 import com.personal.finance.backup.BackupManager
 import com.personal.finance.backup.BackupText
+import com.personal.finance.backup.CloudResult
 import com.personal.finance.backup.CloudStatus
+import com.personal.finance.backup.DriveClient
+import com.personal.finance.backup.DriveConfig
+import com.personal.finance.backup.WebDavClient
 import com.personal.finance.backup.WebDavConfig
-import com.personal.finance.backup.WebDavResult
 import com.personal.finance.theme.FinanceType
 import com.personal.finance.theme.LocalFinanceColors
 import com.personal.finance.ui.FieldBox
@@ -49,6 +52,8 @@ import com.personal.finance.ui.ListRow
 import com.personal.finance.ui.RowValue
 import com.personal.finance.ui.SectionTitle
 import com.personal.finance.ui.hhmm
+import com.personal.finance.ui.SignInOutcome
+import com.personal.finance.ui.rememberGoogleSignIn
 import com.personal.finance.ui.rememberOpenFile
 import com.personal.finance.ui.rememberSaveFile
 import com.personal.finance.ui.shortLabel
@@ -68,7 +73,7 @@ private sealed interface BackupDialog {
 }
 
 /**
- * Settings › Backup: cloud backup to the user's own Jianguoyun (or any WebDAV) folder, a backup
+ * Settings › Backup: cloud backup to the user's own Google Drive (or any WebDAV folder), a backup
  * file to keep anywhere, restoring from either, and a CSV for spreadsheets.
  */
 @Composable
@@ -83,7 +88,7 @@ internal fun BackupSection(backup: BackupManager) {
 
     val today = Clock.System.todayIn(tz)
     val saveJson = rememberSaveFile("application/json", content = { backup.exportJson().encodeToByteArray() }) { error ->
-        dialog = BackupDialog.Message(if (error == null) "Backup saved" else "Not saved", error ?: "Keep it somewhere safe, like your computer or WeChat's File Transfer.")
+        dialog = BackupDialog.Message(if (error == null) "Backup saved" else "Not saved", error ?: "Keep it somewhere safe, like your computer or a cloud folder.")
     }
     val saveCsv = rememberSaveFile("text/csv", content = { backup.exportCsv(tz).encodeToByteArray() }) { error ->
         if (error != null) dialog = BackupDialog.Message("Not saved", error)
@@ -107,17 +112,17 @@ internal fun BackupSection(backup: BackupManager) {
             showDivider = false,
         ) {
             RowValue(
-                when {
-                    status == CloudStatus.Off -> "Set up"
-                    config?.base == WebDavConfig.JIANGUOYUN -> "Jianguoyun"
-                    else -> "WebDAV"
+                when (config) {
+                    null -> "Set up"
+                    is DriveConfig -> "Google Drive"
+                    is WebDavConfig -> "WebDAV"
                 },
             )
         }
         ListRow(
             icon = FinanceIcons.Download,
             title = "Save a backup file",
-            onClick = { saveJson("finance-backup-$today.json") },
+            onClick = { saveJson("mossle-backup-$today.json") },
             showDivider = true,
         )
         ListRow(icon = FinanceIcons.Upload, title = "Restore from a file", onClick = openFile, showDivider = true)
@@ -125,7 +130,7 @@ internal fun BackupSection(backup: BackupManager) {
             icon = FinanceIcons.Table,
             title = "Export for Excel",
             subtitle = "Every entry as a CSV spreadsheet",
-            onClick = { saveCsv("finance-entries-$today.csv") },
+            onClick = { saveCsv("mossle-entries-$today.csv") },
             showDivider = true,
         )
     }
@@ -213,64 +218,109 @@ private fun CloudDialog(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    // Google's sign-in screen; once it says yes, check Drive and make the first backup.
+    val signIn = rememberGoogleSignIn { outcome ->
+        when (outcome) {
+            SignInOutcome.Cancelled -> busy = false
+            is SignInOutcome.Failed -> { busy = false; error = outcome.message }
+            SignInOutcome.Done -> scope.launch {
+                val r = if (config is DriveConfig) backup.backupNow(force = true) else backup.connectDrive()
+                busy = false
+                if (r is CloudResult.Failed) error = r.message else if (config == null) onDone()
+            }
+        }
+    }
+
     val current = config
-    if (current == null) {
-        var server by rememberSaveable { mutableStateOf(WebDavConfig.JIANGUOYUN) }
+    var otherServer by rememberSaveable { mutableStateOf(false) }
+    if (current == null && !otherServer) {
+        FinanceDialog(
+            title = "Cloud backup",
+            onDismiss = onDone,
+            primaryLabel = if (busy) "Connecting…" else "Sign in with Google",
+            primaryEnabled = !busy,
+            error = error,
+            secondaryLabel = "Other server",
+            secondaryWarns = false,
+            onSecondary = { error = null; otherServer = true },
+            onPrimary = {
+                busy = true
+                error = null
+                signIn()
+            },
+        ) {
+            Text(
+                "Backs up to your Google Drive, in a hidden folder only Mossle can open. " +
+                    "After any change, the app uploads a fresh copy as soon as the phone is online, plus one dated copy a day.",
+                style = FinanceType.body,
+                color = c.text2,
+            )
+            Text(
+                "Mossle asks only for its own folder: it can't see or change any of your other Drive files. " +
+                    "A backup is tiny, so it hardly uses your free storage.",
+                style = FinanceType.caption,
+                color = c.text3,
+            )
+        }
+    } else if (current == null) {
+        var server by rememberSaveable { mutableStateOf("") }
         var user by rememberSaveable { mutableStateOf("") }
         // Not saveable: the password must not end up in saved instance state.
         var password by remember { mutableStateOf("") }
         val problem = WebDavConfig.problem(server)
-            ?: if (user.isBlank()) "Enter your Jianguoyun account (email or phone)" else null
-                ?: if (password.isBlank()) "Paste the app password" else null
+            ?: if (user.isBlank()) "Enter your account name" else null
+                ?: if (password.isBlank()) "Enter the password" else null
 
         FinanceDialog(
-            title = "Cloud backup",
+            title = "Other server (WebDAV)",
             onDismiss = onDone,
             primaryLabel = if (busy) "Checking…" else "Connect",
             primaryEnabled = problem == null && !busy,
             error = error,
+            secondaryLabel = "Back",
+            secondaryWarns = false,
+            onSecondary = { error = null; otherServer = false },
             onPrimary = {
                 busy = true
                 error = null
                 scope.launch {
                     when (val r = backup.connect(server, user, password)) {
-                        is WebDavResult.Failed -> { error = r.message; busy = false }
+                        is CloudResult.Failed -> { error = r.message; busy = false }
                         else -> onDone()
                     }
                 }
             },
         ) {
             Text(
-                "Backs up to your own Jianguoyun (坚果云) account: free, and it works in China without a VPN. " +
-                    "After any change, the app uploads a fresh copy as soon as the phone is online, plus one dated copy a day.",
+                "Backs up to any WebDAV storage, such as Nextcloud or a home NAS.",
                 style = FinanceType.body,
                 color = c.text2,
             )
             Text(
-                "To get an app password: jianguoyun.com › Account info › Security › Third-party apps › Add application. " +
-                    "Use that password here, not your login password.",
+                "Many services want an app password made just for Mossle, not your login password. Look for it in the service's security settings.",
                 style = FinanceType.caption,
                 color = c.text3,
-            )
-            FieldBox(
-                label = "Account",
-                value = user,
-                onValue = { user = it.trim() },
-                placeholder = "you@example.com",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false, imeAction = ImeAction.Next),
-            )
-            FieldBox(
-                label = "App password",
-                value = password,
-                onValue = { password = it.trim() },
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done),
             )
             FieldBox(
                 label = "Server",
                 value = server,
                 onValue = { server = it.trim() },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+                placeholder = "https://cloud.example.com/remote.php/dav/files/you/",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+            )
+            FieldBox(
+                label = "Account",
+                value = user,
+                onValue = { user = it.trim() },
+                placeholder = "Username or email",
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false, imeAction = ImeAction.Next),
+            )
+            FieldBox(
+                label = "Password",
+                value = password,
+                onValue = { password = it.trim() },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = ImeAction.Done),
             )
         }
     } else {
@@ -288,7 +338,7 @@ private fun CloudDialog(
                 scope.launch {
                     val r = backup.backupNow(force = true)
                     busy = false
-                    if (r is WebDavResult.Failed) error = r.message
+                    if (r is CloudResult.Failed) error = r.message
                 }
             },
         ) {
@@ -298,7 +348,10 @@ private fun CloudDialog(
                 Text(BackupText.status(status, now, tz), style = FinanceType.bodyMedium, color = c.text)
             }
             Text(
-                "${current.user} · folder FinanceApp in ${if (current.base == WebDavConfig.JIANGUOYUN) "Jianguoyun" else current.base}",
+                when (current) {
+                    is DriveConfig -> "Google Drive · ${current.email ?: "your Google account"} · hidden Mossle folder"
+                    is WebDavConfig -> "${current.user} · folder ${WebDavClient.FOLDER} in ${current.base}"
+                },
                 style = FinanceType.caption,
                 color = c.text3,
             )
@@ -307,6 +360,13 @@ private fun CloudDialog(
                 style = FinanceType.caption,
                 color = c.text3,
             )
+            if (current is DriveConfig && (status as? CloudStatus.Failed)?.message == DriveClient.SIGN_IN_AGAIN) {
+                ActionRow(FinanceIcons.Cloud, "Sign in to Google again", enabled = !busy) {
+                    busy = true
+                    error = null
+                    signIn()
+                }
+            }
             ActionRow(FinanceIcons.Download, "Restore from the cloud", enabled = !busy) {
                 busy = true
                 error = null

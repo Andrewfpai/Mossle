@@ -49,7 +49,10 @@ data class BackupData(
  * Format 1. Field names match the database columns.
  */
 object BackupCodec {
-    const val APP = "personal-finance"
+    const val APP = "mossle"
+
+    /** Backups made before the app was renamed. */
+    private const val OLD_APP = "personal-finance"
     const val FORMAT = 1
 
     private val json = Json { prettyPrint = false }
@@ -74,7 +77,7 @@ object BackupCodec {
         } catch (e: Exception) {
             throw BackupException("This isn't a backup file from this app.")
         }
-        if (root.str("app") != APP) throw BackupException("This isn't a backup file from this app.")
+        if (root.str("app") != APP && root.str("app") != OLD_APP) throw BackupException("This isn't a backup file from this app.")
         val format = root.long("format")
         if (format > FORMAT) throw BackupException("This backup was made by a newer version of the app. Update the app first.")
         return try {

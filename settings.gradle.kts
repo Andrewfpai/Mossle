@@ -1,4 +1,4 @@
-rootProject.name = "FinanceApp"
+rootProject.name = "Mossle"
 
 pluginManagement {
     repositories {

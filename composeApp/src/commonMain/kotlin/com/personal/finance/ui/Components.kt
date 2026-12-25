@@ -252,6 +252,8 @@ fun FinanceDialog(
     error: String? = null,
     secondaryLabel: String? = null,
     onSecondary: (() -> Unit)? = null,
+    /** Warning-coloured by default, for steps like "Turn off". Off for a plain choice such as "Other server". */
+    secondaryWarns: Boolean = true,
     /** Off for a plain message, where OK is the only answer. */
     showCancel: Boolean = true,
     /** For a step that removes or replaces data: the main button turns warning-coloured. */
@@ -280,7 +282,7 @@ fun FinanceDialog(
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (secondaryLabel != null && onSecondary != null) {
-                    TextAction(secondaryLabel, c.warn, onSecondary)
+                    TextAction(secondaryLabel, if (secondaryWarns) c.warn else c.icon, onSecondary)
                 }
                 Spacer(Modifier.weight(1f))
                 if (showCancel) {

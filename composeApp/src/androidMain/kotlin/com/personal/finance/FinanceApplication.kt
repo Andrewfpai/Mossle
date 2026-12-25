@@ -17,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import com.personal.finance.backup.AndroidConnectivity
 import com.personal.finance.backup.BackupManager
+import com.personal.finance.backup.AndroidGoogleAuth
+import com.personal.finance.backup.DriveClient
 import com.personal.finance.backup.WebDavClient
 
 class FinanceApplication : Application() {
@@ -54,6 +56,7 @@ class FinanceApplication : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val backup: BackupManager by lazy {
-        BackupManager(database, secrets, WebDavClient(http), AndroidConnectivity(this), appScope).also { it.start() }
+        BackupManager(database, secrets, WebDavClient(http), DriveClient(http, AndroidGoogleAuth(this)), AndroidConnectivity(this), appScope)
+            .also { it.start() }
     }
 }
