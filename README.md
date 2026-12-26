@@ -14,6 +14,12 @@ A personal money tracker for Android, built with Kotlin Multiplatform and Compos
 - Reports by month and category
 - Consultant chat with saved conversations, sections, memory and Claude usage tracking
 
+## Install and updates
+
+Install Mossle from **Ottostore** (your own app store), or download the newest `Mossle-<version>.apk` from this repository's Releases page. Every push to `main` publishes a new numbered release (`v0.1.<commit count>`) with the APK and an `app.json` that Ottostore reads, and each one installs over the last without losing data.
+
+Every build is signed with one permanent key, `keys/mossle.jks`. It is never committed: GitHub gets it from the `MOSSLE_KEYSTORE_BASE64` secret. **Keep a backup of that file.** Without it, no new version can update the app already on a phone.
+
 ## Build
 
 Requires JDK 17 and the Android SDK (API 35).

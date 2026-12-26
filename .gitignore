@@ -18,3 +18,5 @@ captures/
 # Kept on this PC only
 Finance app handoff.zip
 Features Request.txt
+# Permanent signing key: never commit it; back it up
+keys/

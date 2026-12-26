@@ -59,6 +59,20 @@ room {
     schemaDirectory("$projectDir/schemas")
 }
 
+// Each commit on main is a new version: versionCode is the number of commits, so every build
+// installs as an update over the previous one, and Ottostore can tell which release is newer.
+val commitCount: Int = runCatching {
+    providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }
+        .standardOutput.asText.get().trim().toInt()
+}.getOrDefault(1)
+
+// Mossle's permanent signing key. Every build must be signed with it, or the phone refuses to
+// update and the only way in is uninstalling (which wipes the money data). It is a copy of the
+// debug key the first builds were signed with, so copies already installed keep updating, and
+// Google sign-in for Drive backup keeps the same fingerprint. The file is the secret: it lives in
+// keys/ (not in git) and in the MOSSLE_KEYSTORE_BASE64 secret on GitHub. Keep a backup of it.
+val permanentKey = rootProject.file("keys/mossle.jks")
+
 android {
     namespace = "com.personal.finance"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
@@ -67,16 +81,29 @@ android {
         applicationId = "com.personal.finance"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = commitCount
+        versionName = "0.1.$commitCount"
+    }
+    signingConfigs {
+        create("permanent") {
+            storeFile = permanentKey
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildTypes {
+        getByName("debug") {
+            // Without the key file (a fresh clone) debug builds fall back to this PC's own debug key.
+            if (permanentKey.exists()) signingConfig = signingConfigs.getByName("permanent")
+        }
         getByName("release") {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("permanent")
         }
     }
     packaging {
