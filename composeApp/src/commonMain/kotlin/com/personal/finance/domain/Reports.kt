@@ -1,5 +1,6 @@
 package com.personal.finance.domain
 
+import com.personal.finance.data.CategoryEntity
 import com.personal.finance.data.EntryEntity
 import com.personal.finance.data.EntryType
 import com.personal.finance.money.Money
@@ -23,6 +24,8 @@ data class CategoryLine(
     val categoryId: Long,
     val spent: Money,
     val previous: Money,
+    /** After [Reports.byMainCategory]: what each subcategory (and the main one itself) took, biggest first. */
+    val subs: List<CategoryLine> = emptyList(),
 )
 
 data class Report(
@@ -114,6 +117,23 @@ object Reports {
 
     fun nextPeriod(period: BudgetPeriod, monthStartDay: Int): BudgetPeriod =
         BudgetPeriod.containing(period.endExclusive, monthStartDay)
+
+    /**
+     * Folds subcategory lines into their main category (Taxi and Metro into Transport), keeping the
+     * split in [CategoryLine.subs] when there is one. Biggest first.
+     */
+    fun byMainCategory(lines: List<CategoryLine>, categories: Map<Long, CategoryEntity>): List<CategoryLine> =
+        lines.groupBy { CategoryTree.mainId(it.categoryId, categories) }
+            .map { (mainId, group) ->
+                val split = group.size > 1 || group.single().categoryId != mainId
+                CategoryLine(
+                    categoryId = mainId,
+                    spent = Money(group.sumOf { it.spent.fen }),
+                    previous = Money(group.sumOf { it.previous.fen }),
+                    subs = if (split) group.sortedWith(compareByDescending<CategoryLine> { it.spent.fen }.thenBy { it.categoryId }) else emptyList(),
+                )
+            }
+            .sortedWith(compareByDescending<CategoryLine> { it.spent.fen }.thenBy { it.categoryId })
 
     /** Rounded percentage change, or null when there is nothing to compare with. */
     fun changePercent(now: Money, before: Money): Int? {

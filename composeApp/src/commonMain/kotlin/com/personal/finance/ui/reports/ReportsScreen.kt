@@ -417,17 +417,20 @@ private fun AxisLabels(report: Report, yearView: Boolean, today: LocalDate, modi
 
 @Composable
 private fun CategoryList(report: Report, categoryById: Map<Long, CategoryEntity>, showChange: Boolean, modifier: Modifier = Modifier) {
-    val top = report.categories.firstOrNull()?.spent?.fen?.takeIf { it > 0 } ?: 1L
+    // Subcategories count under their main category; the split shows under its bar.
+    val lines = remember(report, categoryById) { Reports.byMainCategory(report.categories, categoryById) }
+    val top = lines.firstOrNull()?.spent?.fen?.takeIf { it > 0 } ?: 1L
     GroupCard(modifier) {
-        report.categories.forEachIndexed { i, line ->
-            CategoryRow(line, categoryById[line.categoryId], report.spent, top, showChange, showDivider = i > 0)
+        lines.forEachIndexed { i, line ->
+            CategoryRow(line, categoryById, report.spent, top, showChange, showDivider = i > 0)
         }
     }
 }
 
 @Composable
-private fun CategoryRow(line: CategoryLine, category: CategoryEntity?, total: Money, top: Long, showChange: Boolean, showDivider: Boolean) {
+private fun CategoryRow(line: CategoryLine, categoryById: Map<Long, CategoryEntity>, total: Money, top: Long, showChange: Boolean, showDivider: Boolean) {
     val c = LocalFinanceColors.current
+    val category = categoryById[line.categoryId]
     val share = Reports.sharePercent(line.spent, total)
     val change = Reports.changePercent(line.spent, line.previous)
     Row(
@@ -459,6 +462,18 @@ private fun CategoryRow(line: CategoryLine, category: CategoryEntity?, total: Mo
                         .height(4.dp)
                         .clip(RoundedCornerShape(2.dp))
                         .background(c.icon),
+                )
+            }
+            if (line.subs.isNotEmpty()) {
+                Text(
+                    line.subs.joinToString("  ·  ") { sub ->
+                        val name = if (sub.categoryId == line.categoryId) "Other" else categoryById[sub.categoryId]?.name ?: "Other"
+                        "$name ${sub.spent.formatWhole()}"
+                    },
+                    style = FinanceType.small.copy(fontWeight = FontWeight.Normal),
+                    color = c.text3,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

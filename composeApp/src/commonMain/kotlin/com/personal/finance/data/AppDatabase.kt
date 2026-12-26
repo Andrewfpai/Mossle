@@ -13,12 +13,12 @@ import androidx.room.RoomDatabaseConstructor
         ConversationEntity::class, ChatSectionEntity::class, ApiUsageEntity::class,
         RepeatingEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
     // Each version only adds tables, so Room can upgrade existing data by itself.
     // 2: the Consultant's chat and notes. 3: the chat list, sections and API usage.
     // 4: repeating entries, and which reply saved each note.
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5)],
 )
 @ConstructedBy(AppDatabaseConstructor::class)
 abstract class AppDatabase : RoomDatabase() {

@@ -4,6 +4,7 @@ import com.personal.finance.data.AccountEntity
 import com.personal.finance.data.AccountKind
 import com.personal.finance.data.ApiUsageEntity
 import com.personal.finance.data.CategoryEntity
+import com.personal.finance.domain.CategoryTree
 import com.personal.finance.data.ChatMessageEntity
 import com.personal.finance.data.ChatRole
 import com.personal.finance.data.ChatSectionEntity
@@ -96,6 +97,7 @@ object BackupCodec {
                     CategoryEntity(
                         id = o.long("id"), name = o.str("name"), iconKey = o.str("iconKey"), kind = EntryType.valueOf(o.str("kind")),
                         sortOrder = o.long("sortOrder").toInt(), archived = o.bool("archived"),
+                        parentId = o.longOrNull("parentId"),
                     )
                 },
                 entries = root.list("entries").map { o ->
@@ -153,7 +155,12 @@ object BackupCodec {
             r.accountId !in accountIds || (r.toAccountId != null && r.toAccountId !in accountIds) ||
                 (r.categoryId != null && r.categoryId !in categoryIds)
         }
-        if (broken) throw BackupException("This backup file is damaged and can't be read.")
+        val byId = data.categories.associateBy { it.id }
+        val badParent = data.categories.any { c ->
+            val parent = c.parentId?.let(byId::get)
+            c.parentId != null && (parent == null || parent.parentId != null || parent.kind != c.kind)
+        }
+        if (broken || badParent) throw BackupException("This backup file is damaged and can't be read.")
     }
 
     private fun toJson(d: BackupData): JsonObject = buildJsonObject {
@@ -166,7 +173,7 @@ object BackupCodec {
         })
         put("categories", array(d.categories) {
             put("id", it.id); put("name", it.name); put("iconKey", it.iconKey); put("kind", it.kind.name)
-            put("sortOrder", it.sortOrder); put("archived", it.archived)
+            put("sortOrder", it.sortOrder); put("archived", it.archived); put("parentId", it.parentId)
         })
         put("entries", array(d.entries) {
             put("id", it.id); put("type", it.type.name); put("amountFen", it.amountFen); put("categoryId", it.categoryId)
@@ -212,7 +219,7 @@ object BackupCodec {
                 at.time.hhmm(),
                 e.type.name.lowercase().replaceFirstChar { it.uppercase() },
                 amount,
-                e.categoryId?.let { cat[it]?.name }.orEmpty(),
+                e.categoryId?.let { CategoryTree.label(it, cat) }.orEmpty(),
                 acc[e.accountId]?.name.orEmpty(),
                 e.toAccountId?.let { acc[it]?.name }.orEmpty(),
                 e.note,

@@ -30,7 +30,7 @@ object EntrySearch {
         val words = filter.query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
         return entries.filter { e ->
             (filter.type == null || e.type == filter.type) &&
-                (filter.categoryId == null || e.categoryId == filter.categoryId) &&
+                (filter.categoryId == null || CategoryTree.isUnder(e.categoryId, filter.categoryId, categories)) &&
                 (filter.accountId == null || e.accountId == filter.accountId || e.toAccountId == filter.accountId) &&
                 words.all { w -> matches(e, w, categories, accounts) }
         }
@@ -38,7 +38,8 @@ object EntrySearch {
 
     private fun matches(e: EntryEntity, word: String, categories: Map<Long, CategoryEntity>, accounts: Map<Long, AccountEntity>): Boolean {
         if (word in e.note.lowercase()) return true
-        if (e.categoryId?.let { categories[it]?.name?.lowercase()?.contains(word) } == true) return true
+        // "transport" also finds entries logged under Transport › Taxi.
+        if (e.categoryId?.let { CategoryTree.label(it, categories).lowercase().contains(word) } == true) return true
         if (accounts[e.accountId]?.name?.lowercase()?.contains(word) == true) return true
         if (e.toAccountId?.let { accounts[it]?.name?.lowercase()?.contains(word) } == true) return true
         val number = word.removePrefix("¥").replace(",", "")

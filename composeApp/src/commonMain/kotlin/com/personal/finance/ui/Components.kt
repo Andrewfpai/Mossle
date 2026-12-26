@@ -47,6 +47,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -284,19 +286,16 @@ fun FinanceDialog(
                 content()
                 if (error != null) Text(error, style = FinanceType.caption, color = c.warn)
             }
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (secondaryLabel != null && onSecondary != null) {
-                    TextAction(secondaryLabel, if (secondaryWarns) c.warn else c.icon, onSecondary)
-                }
-                Spacer(Modifier.weight(1f))
-                if (showCancel) {
-                    TextAction("Cancel", c.text2, onDismiss)
-                    Spacer(Modifier.width(8.dp))
-                }
+            val hasSecondary = secondaryLabel != null && onSecondary != null
+            DialogButtons(hasSecondary = hasSecondary, hasCancel = showCancel, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                if (hasSecondary) TextAction(secondaryLabel!!, if (secondaryWarns) c.warn else c.icon, onSecondary!!)
+                if (showCancel) TextAction("Cancel", c.text2, onDismiss)
                 Text(
                     primaryLabel,
                     style = FinanceType.button,
                     color = if (destructive) c.surface else c.onFab,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .alpha(if (primaryEnabled) 1f else 0.45f)
                         .clip(CircleShape)
@@ -309,12 +308,49 @@ fun FinanceDialog(
     }
 }
 
+/**
+ * A dialog's buttons, each on one line: [secondary] … [Cancel] [Primary] in one row when they fit.
+ * When they don't, the secondary action moves up to its own row, so no button wraps or squeezes.
+ */
+@Composable
+private fun DialogButtons(hasSecondary: Boolean, hasCancel: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, constraints ->
+        val gap = 8.dp.roundToPx()
+        val rowGap = 4.dp.roundToPx()
+        val max = constraints.maxWidth
+        var i = 0
+        val secondaryM = if (hasSecondary) measurables[i++] else null
+        val cancelM = if (hasCancel) measurables[i++] else null
+        val primaryM = measurables[i]
+        val loose = Constraints(maxWidth = max)
+        val cancel = cancelM?.measure(loose)
+        val cancelWidth = cancel?.let { it.width + gap } ?: 0
+        val primary = primaryM.measure(Constraints(maxWidth = (max - cancelWidth).coerceAtLeast(0)))
+        val secondary = secondaryM?.measure(loose)
+        val endWidth = cancelWidth + primary.width
+        val endHeight = maxOf(cancel?.height ?: 0, primary.height)
+        val oneRow = secondary == null || secondary.width + gap + endWidth <= max
+        val top = if (oneRow || secondary == null) 0 else secondary.height + rowGap
+        val height = top + maxOf(endHeight, if (oneRow) secondary?.height ?: 0 else 0)
+        layout(max, height) {
+            if (secondary != null) {
+                if (oneRow) secondary.place(0, (height - secondary.height) / 2)
+                else secondary.place(max - secondary.width, 0)
+            }
+            cancel?.place(max - endWidth, top + (endHeight - cancel.height) / 2)
+            primary.place(max - primary.width, top + (endHeight - primary.height) / 2)
+        }
+    }
+}
+
 @Composable
 private fun TextAction(label: String, color: Color, onClick: () -> Unit) {
     Text(
         label,
         style = FinanceType.button,
         color = color,
+        maxLines = 1,
+        softWrap = false,
         modifier = Modifier
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)

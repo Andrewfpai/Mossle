@@ -55,6 +55,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.personal.finance.domain.CategoryTree
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -259,7 +263,7 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
                     val selected = kindCategories.firstOrNull { it.id == categoryId }
                     val (icon, name) = when {
                         type == EntryType.TRANSFER -> FinanceIcons.Transfer to "Transfer"
-                        selected != null -> categoryIcon(selected.iconKey) to selected.name
+                        selected != null -> categoryIcon(selected.iconKey) to CategoryTree.label(selected.id, kindCategories.associateBy { it.id })
                         else -> FinanceIcons.Other to ""
                     }
                     Chip(icon, size = 32, corner = 10, iconSize = 19)
@@ -293,12 +297,24 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
             }
 
             if (type != EntryType.TRANSFER) {
+                // Main categories in the grid; a subcategory picks its main one there too.
+                val selectedMain = kindCategories.firstOrNull { it.id == categoryId }?.let { it.parentId ?: it.id }
                 CategoryGrid(
-                    kindCategories,
-                    selectedId = categoryId,
+                    kindCategories.filter { it.isMain },
+                    selectedId = selectedMain,
                     onSelect = { categoryId = it; categoryTouched = true; focus.clearFocus() },
                     onEdit = { focus.clearFocus(); managingCategories = true },
                 )
+                val main = kindCategories.firstOrNull { it.id == selectedMain }
+                val subs = kindCategories.filter { it.parentId != null && it.parentId == selectedMain }
+                if (main != null && subs.isNotEmpty()) {
+                    SubcategoryRow(
+                        main = main,
+                        subs = subs,
+                        selectedId = categoryId,
+                        onSelect = { categoryId = it; categoryTouched = true; focus.clearFocus() },
+                    )
+                }
             }
 
             val list = accounts.orEmpty()
@@ -630,6 +646,47 @@ private fun CategoryGrid(categories: List<CategoryEntity>, selectedId: Long?, on
     }
 }
 
+/**
+ * The picked main category's subcategories: the main one itself (just "Transport") or one of them
+ * ("Taxi") for more detail.
+ */
+@Composable
+private fun SubcategoryRow(main: CategoryEntity, subs: List<CategoryEntity>, selectedId: Long?, onSelect: (Long) -> Unit) {
+    val c = LocalFinanceColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        (listOf(main) + subs).forEach { category ->
+            val on = category.id == selectedId
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(if (on) c.fab else c.surface)
+                    .border(1.dp, if (on) c.fab else c.line, CircleShape)
+                    .clickable(role = Role.RadioButton) { onSelect(category.id) }
+                    .semantics { selected = on }
+                    .padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(categoryIcon(category.iconKey), contentDescription = null, tint = if (on) c.onFab else c.icon, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    category.name,
+                    style = FinanceType.label,
+                    color = if (on) c.onFab else c.text,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun Chip(icon: ImageVector, size: Int, corner: Int, iconSize: Int, selected: Boolean = false) {
     val c = LocalFinanceColors.current
@@ -794,7 +851,7 @@ private fun KeypadPanel(
                 .clickable(enabled = saveEnabled, role = Role.Button, onClick = onSave),
             contentAlignment = Alignment.Center,
         ) {
-            Text(saveLabel, style = FinanceType.button, color = c.onFab)
+            Text(saveLabel, style = FinanceType.button, color = c.onFab, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
     }
 }

@@ -23,7 +23,7 @@ data class AccountEntity(
     val archived: Boolean = false,
 )
 
-@Entity(tableName = "category", indices = [Index("kind")])
+@Entity(tableName = "category", indices = [Index("kind"), Index("parentId")])
 data class CategoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     /** In the user's own words, e.g. "Jajan". */
@@ -34,7 +34,14 @@ data class CategoryEntity(
     val kind: EntryType,
     val sortOrder: Int = 0,
     val archived: Boolean = false,
-)
+    /**
+     * The main category this one sits inside (Taxi inside Transport), or null for a main category.
+     * Only two levels: a subcategory never has its own subcategories.
+     */
+    @ColumnInfo(defaultValue = "NULL") val parentId: Long? = null,
+) {
+    val isMain: Boolean get() = parentId == null
+}
 
 /**
  * One logged expense, income or transfer.

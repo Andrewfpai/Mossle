@@ -1,5 +1,6 @@
 package com.personal.finance.ui.home
 
+import com.personal.finance.domain.CategoryTree
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -474,7 +475,7 @@ private fun TopCategories(data: HomeCardData) {
     val byId = data.categories.associateBy { it.id }
     val top = data.monthEntries.orEmpty()
         .filter { it.type == EntryType.EXPENSE && it.categoryId != null }
-        .groupBy { it.categoryId!! }
+        .groupBy { CategoryTree.mainId(it.categoryId!!, byId) } // Taxi counts under Transport
         .map { (id, list) -> id to Money(list.sumOf { it.amountFen }) }
         .sortedByDescending { it.second.fen }
         .take(3)

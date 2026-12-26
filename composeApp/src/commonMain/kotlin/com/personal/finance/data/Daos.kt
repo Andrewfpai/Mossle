@@ -76,6 +76,12 @@ interface CategoryDao {
     @Query("SELECT * FROM category WHERE kind = :kind AND archived = 0")
     suspend fun visible(kind: String): List<CategoryEntity>
 
+    @Query("SELECT * FROM category WHERE kind = :kind AND archived = 0 AND parentId IS NULL")
+    suspend fun visibleMains(kind: String): List<CategoryEntity>
+
+    @Query("SELECT * FROM category WHERE parentId = :id")
+    suspend fun children(id: Long): List<CategoryEntity>
+
     @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM category WHERE kind = :kind")
     suspend fun nextSortOrder(kind: String): Int
 

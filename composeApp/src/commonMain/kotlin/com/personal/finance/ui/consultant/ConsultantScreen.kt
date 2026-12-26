@@ -345,6 +345,8 @@ private fun MemoryLine(text: String, onUndo: (() -> Unit)?) {
                 "Undo",
                 style = FinanceType.label.copy(fontWeight = FontWeight.SemiBold),
                 color = c.icon,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .clickable(role = Role.Button, onClickLabel = "Forget this", onClick = onUndo)
@@ -554,6 +556,12 @@ private fun PillButton(label: String, filled: Boolean, onClick: () -> Unit, modi
             .padding(horizontal = 18.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = FinanceType.bodyMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), color = if (filled) c.onFab else c.text)
+        Text(
+            label,
+            style = FinanceType.bodyMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+            color = if (filled) c.onFab else c.text,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
     }
 }

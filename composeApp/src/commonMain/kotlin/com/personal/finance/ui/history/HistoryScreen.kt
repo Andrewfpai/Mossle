@@ -1,5 +1,6 @@
 package com.personal.finance.ui.history
 
+import com.personal.finance.domain.CategoryTree
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -146,8 +147,9 @@ fun HistoryScreen(repository: FinanceRepository, onOpenEntry: (Long) -> Unit, on
                 label = categoryId?.let { categoryById[it]?.name } ?: "Any category",
                 active = categoryId != null,
                 options = listOf(ChipOption("Any category", null) { categoryId = null }) +
-                    categories.filter { type == null || it.kind == type }.map { cat ->
-                        ChipOption(cat.name, categoryIcon(cat.iconKey)) { categoryId = cat.id }
+                    // A main category includes its subcategories; each subcategory can be picked on its own too.
+                    CategoryTree.ordered(categories.filter { type == null || it.kind == type }).map { cat ->
+                        ChipOption(if (cat.isMain) cat.name else "    ${cat.name}", categoryIcon(cat.iconKey)) { categoryId = cat.id }
                     },
             )
             ChoiceChip(

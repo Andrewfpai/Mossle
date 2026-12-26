@@ -235,32 +235,47 @@ class FinanceRepository(
     }
 
     /** Adds a category ([id] null) or renames one / changes its icon. Returns the category's id. */
-    suspend fun saveCategory(id: Long?, name: String, iconKey: String, kind: EntryType): Long {
+    /**
+     * Adds or changes a category. [parentId] puts it inside a main category (Taxi inside Transport);
+     * null makes it a main category. A category that has subcategories stays a main one.
+     */
+    suspend fun saveCategory(id: Long?, name: String, iconKey: String, kind: EntryType, parentId: Long? = null): Long {
         require(kind != EntryType.TRANSFER) { "Transfers have no category" }
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "Give the category a name" }
+        if (parentId != null) {
+            val parent = requireNotNull(categoryDao.get(parentId)) { "Category not found" }
+            require(parent.id != id && parent.isMain && parent.kind == kind) { "Choose a main ${kind.name.lowercase()} category" }
+            if (id != null) require(categoryDao.children(id).isEmpty()) { "It has its own subcategories, so it stays a main category" }
+        }
         return if (id == null) {
             categoryDao.insert(
-                CategoryEntity(name = cleanName, iconKey = iconKey, kind = kind, sortOrder = categoryDao.nextSortOrder(kind.name)),
+                CategoryEntity(name = cleanName, iconKey = iconKey, kind = kind, sortOrder = categoryDao.nextSortOrder(kind.name), parentId = parentId),
             )
         } else {
             val category = requireNotNull(categoryDao.get(id)) { "Category not found" }
-            categoryDao.update(category.copy(name = cleanName, iconKey = iconKey))
+            if (category.isMain && parentId != null && !category.archived) {
+                require(categoryDao.visibleMains(kind.name).any { it.id != id }) { "Keep at least one main ${kind.name.lowercase()} category" }
+            }
+            categoryDao.update(category.copy(name = cleanName, iconKey = iconKey, parentId = parentId))
             id
         }
     }
 
-    /** Hidden categories leave the Add screen but keep their entries. Each kind keeps at least one. */
+    /** Hidden categories leave the Add screen but keep their entries. Each kind keeps at least one main one. */
     suspend fun setCategoryHidden(id: Long, hidden: Boolean) {
         val category = requireNotNull(categoryDao.get(id)) { "Category not found" }
-        if (hidden && !category.archived) {
-            require(categoryDao.visible(category.kind.name).size > 1) { "Keep at least one ${category.kind.name.lowercase()} category" }
+        if (hidden && !category.archived && category.isMain) {
+            require(categoryDao.visibleMains(category.kind.name).size > 1) { "Keep at least one ${category.kind.name.lowercase()} category" }
         }
         categoryDao.update(category.copy(archived = hidden))
     }
 
-    /** How many entries (and repeating entries) use a category, to warn before deleting it. */
-    suspend fun categoryUse(id: Long): CategoryUse = CategoryUse(categoryDao.entryCount(id), categoryDao.repeatingCount(id))
+    /** How many entries (and repeating entries) use a category, or its subcategories, to warn before deleting it. */
+    suspend fun categoryUse(id: Long): CategoryUse {
+        val ids = listOf(id) + categoryDao.children(id).map { it.id }
+        return CategoryUse(ids.sumOf { categoryDao.entryCount(it) }, ids.sumOf { categoryDao.repeatingCount(it) }, subcategories = ids.size - 1)
+    }
 
     /**
      * Deletes a category. If entries use it, they (and any repeating entries) move to [moveTo] first,
@@ -269,21 +284,27 @@ class FinanceRepository(
     suspend fun deleteCategory(id: Long, moveTo: Long?) {
         db.useWriterConnection { transactor -> transactor.immediateTransaction {
             val category = requireNotNull(categoryDao.get(id)) { "Category not found" }
-            require(categoryDao.visible(category.kind.name).any { it.id != id }) { "Keep at least one ${category.kind.name.lowercase()} category" }
-            val used = categoryDao.entryCount(id) + categoryDao.repeatingCount(id) > 0
+            if (category.isMain) {
+                require(categoryDao.visibleMains(category.kind.name).any { it.id != id }) { "Keep at least one ${category.kind.name.lowercase()} category" }
+            }
+            // A main category goes with its subcategories; their entries move too.
+            val ids = listOf(id) + categoryDao.children(id).map { it.id }
+            val used = ids.any { categoryDao.entryCount(it) + categoryDao.repeatingCount(it) > 0 }
             if (used) {
                 val target = requireNotNull(moveTo?.let { categoryDao.get(it) }) { "Choose where its entries go" }
-                require(target.id != id && target.kind == category.kind) { "Choose another ${category.kind.name.lowercase()} category" }
-                categoryDao.moveEntries(id, target.id)
-                categoryDao.moveRepeating(id, target.id)
+                require(target.id !in ids && target.kind == category.kind) { "Choose another ${category.kind.name.lowercase()} category" }
+                ids.forEach {
+                    categoryDao.moveEntries(it, target.id)
+                    categoryDao.moveRepeating(it, target.id)
+                }
             }
-            categoryDao.delete(id)
+            ids.reversed().forEach { categoryDao.delete(it) }
         } }
     }
 
-    /** Adds a ready-made category, at the end of its list. Returns its id. */
-    suspend fun addCategoryTemplate(template: CategoryTemplate, kind: EntryType): Long =
-        saveCategory(null, template.name, template.iconKey, kind)
+    /** Adds a ready-made category (inside [parentId], if given), at the end of its list. Returns its id. */
+    suspend fun addCategoryTemplate(template: CategoryTemplate, kind: EntryType, parentId: Long? = null): Long =
+        saveCategory(null, template.name, template.iconKey, kind, parentId)
 
     /** Adds the default categories and accounts on first launch. Safe to call every launch. */
     suspend fun ensureSeeded() {
@@ -304,6 +325,6 @@ class FinanceRepository(
     }
 }
 
-data class CategoryUse(val entries: Int, val repeating: Int) {
+data class CategoryUse(val entries: Int, val repeating: Int, val subcategories: Int = 0) {
     val inUse: Boolean get() = entries > 0 || repeating > 0
 }

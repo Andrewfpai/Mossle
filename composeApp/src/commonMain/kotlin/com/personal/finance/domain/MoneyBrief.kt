@@ -41,7 +41,9 @@ object MoneyBrief {
             .drop(1).take(EARLIER_MONTHS).toList()
         val byPeriod = (listOf(period) + earlier).associateWith { p -> entries.filter { it.localDateTime(timeZone).date in p } }
         val thisMonth = byPeriod.getValue(period)
-        val categoryName = categories.associate { it.id to it.name }
+        val byId = categories.associateBy { it.id }
+        // Entries name the subcategory too ("Transport · Taxi"); the table totals main categories.
+        val categoryName = categories.associate { it.id to CategoryTree.label(it.id, byId) }
         val accountName = accounts.associate { it.id to it.name }
 
         return buildString {
@@ -93,7 +95,9 @@ object MoneyBrief {
             val columns = listOf(period) + earlier
             appendLine("Columns: " + columns.mapIndexed { i, p -> if (i == 0) "this month (${p.label()})" else p.label() }.joinToString(" | "))
             val spentByCategory = columns.map { p ->
-                byPeriod.getValue(p).filter { it.type == EntryType.EXPENSE }.groupBy { it.categoryId }.mapValues { (_, list) -> list.sumOf { it.amountFen } }
+                byPeriod.getValue(p).filter { it.type == EntryType.EXPENSE }
+                    .groupBy { e -> e.categoryId?.let { CategoryTree.mainId(it, byId) } }
+                    .mapValues { (_, list) -> list.sumOf { it.amountFen } }
             }
             val usedCategories = spentByCategory.flatMap { it.keys }.distinct()
                 .sortedByDescending { id -> spentByCategory.sumOf { it[id] ?: 0L } }
