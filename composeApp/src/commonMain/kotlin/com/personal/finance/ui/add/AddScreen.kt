@@ -76,9 +76,13 @@ import com.personal.finance.data.AccountEntity
 import com.personal.finance.data.CategoryEntity
 import com.personal.finance.data.EntryEntity
 import com.personal.finance.data.EntryType
+import com.personal.finance.data.Repeat
+import com.personal.finance.domain.RepeatSchedule
 import com.personal.finance.money.Money
 import com.personal.finance.ui.FinanceDialog
-import com.personal.finance.ui.CategoryDialog
+import com.personal.finance.ui.PlatformBackHandler
+import com.personal.finance.ui.settings.CategoriesScreen
+import androidx.compose.ui.input.pointer.pointerInput
 import com.personal.finance.data.FinanceRepository
 import com.personal.finance.domain.AmountKeypad
 import com.personal.finance.domain.EntryDraft
@@ -136,12 +140,14 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
     var toAccountId by rememberSaveable { mutableStateOf(editing?.toAccountId) }
     var dateDays by rememberSaveable { mutableStateOf((original?.date ?: today).toEpochDays()) }
     var confirmingDelete by remember { mutableStateOf(false) }
-    var addingCategory by remember { mutableStateOf(false) }
+    var managingCategories by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var pickingDate by remember { mutableStateOf(false) }
     // Once a category is tapped, typing a note no longer changes it.
     var categoryTouched by rememberSaveable { mutableStateOf(editing != null) }
+    // Only a new entry can be made to repeat; repeating ones are managed in Settings › Repeating.
+    var repeat by rememberSaveable { mutableStateOf<Repeat?>(null) }
     val history by remember { if (editing == null) repository.allEntries else flowOf(emptyList()) }.collectAsState(emptyList())
     val openedNow = remember { Clock.System.now() }
 
@@ -220,6 +226,7 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
         scope.launch {
             try {
                 if (editing != null) repository.updateEntry(editing.id, draft.copy(occurredAt = occurredAt))
+                else if (repeat != null) repository.addRepeatingEntry(draft.copy(occurredAt = occurredAt), repeat!!, tz)
                 else repository.addEntry(draft.copy(occurredAt = occurredAt))
                 onClose()
             } catch (e: CancellationException) {
@@ -290,7 +297,7 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
                     kindCategories,
                     selectedId = categoryId,
                     onSelect = { categoryId = it; categoryTouched = true; focus.clearFocus() },
-                    onAdd = { focus.clearFocus(); addingCategory = true },
+                    onEdit = { focus.clearFocus(); managingCategories = true },
                 )
             }
 
@@ -317,6 +324,7 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
                         )
                     }
                 }
+                if (editing == null) RepeatSelector(repeat, onSelect = { repeat = it })
             }
         }
 
@@ -337,15 +345,18 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
         )
     }
 
-    if (addingCategory) {
-        CategoryDialog(
-            repository = repository,
-            category = null,
-            kind = type,
-            siblings = categories.orEmpty().filter { it.kind == type },
-            onDone = { addingCategory = false },
-            onSaved = { categoryId = it },
-        )
+    // Category settings open over this screen, so what's typed here is still here afterwards.
+    if (managingCategories) {
+        PlatformBackHandler { managingCategories = false }
+        Box(Modifier.fillMaxSize().background(c.background).statusBarsPadding().pointerInput(Unit) {}) {
+            CategoriesScreen(repository, onBack = { managingCategories = false }, startKind = type)
+        }
+    }
+
+    // A category deleted in settings can't stay picked.
+    LaunchedEffect(categories, categoryId) {
+        val list = categories ?: return@LaunchedEffect
+        if (categoryId != null && list.none { it.id == categoryId }) categoryId = null
     }
 
     if (confirmingDelete && editing != null) {
@@ -558,13 +569,13 @@ private fun NoteField(note: String, onNote: (String) -> Unit) {
 }
 
 @Composable
-private fun CategoryGrid(categories: List<CategoryEntity>, selectedId: Long?, onSelect: (Long) -> Unit, onAdd: () -> Unit) {
+private fun CategoryGrid(categories: List<CategoryEntity>, selectedId: Long?, onSelect: (Long) -> Unit, onEdit: () -> Unit) {
     val c = LocalFinanceColors.current
     Column(
         Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // The last tile adds a new category without leaving this screen.
+        // The last tile opens category settings: add (from ready-made ones), rename, delete.
         (categories.map<CategoryEntity, CategoryEntity?> { it } + null).chunked(4).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { category ->
@@ -573,7 +584,7 @@ private fun CategoryGrid(categories: List<CategoryEntity>, selectedId: Long?, on
                             Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable(role = Role.Button, onClickLabel = "Add category", onClick = onAdd)
+                                .clickable(role = Role.Button, onClickLabel = "Edit categories", onClick = onEdit)
                                 .padding(vertical = 2.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -593,9 +604,9 @@ private fun CategoryGrid(categories: List<CategoryEntity>, selectedId: Long?, on
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(FinanceIcons.Plus, contentDescription = null, tint = c.text2, modifier = Modifier.size(20.dp))
+                                Icon(FinanceIcons.Settings, contentDescription = null, tint = c.text2, modifier = Modifier.size(20.dp))
                             }
-                            Text("Add", style = FinanceType.small, color = c.text2, maxLines = 1)
+                            Text("Edit", style = FinanceType.small, color = c.text2, maxLines = 1)
                         }
                         return@forEach
                     }
@@ -657,6 +668,33 @@ private fun AccountSelector(
                     text = { Text(account.name, style = FinanceType.body, color = c.text) },
                     leadingIcon = { Icon(accountIcon(account.kind), contentDescription = null, tint = c.icon, modifier = Modifier.size(18.dp)) },
                     onClick = { onSelect(account.id); open = false },
+                )
+            }
+        }
+    }
+}
+
+/** "Doesn't repeat", or how often the new entry comes back (rent, a phone plan…). */
+@Composable
+private fun RepeatSelector(repeat: Repeat?, onSelect: (Repeat?) -> Unit) {
+    val c = LocalFinanceColors.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        SelectorButton(
+            icon = FinanceIcons.Repeat,
+            text = repeat?.let(RepeatSchedule::label) ?: "Doesn't repeat",
+            onClick = { open = true },
+        )
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            containerColor = c.surface,
+            shape = RoundedCornerShape(14.dp),
+        ) {
+            (listOf<Repeat?>(null) + Repeat.entries).forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option?.let(RepeatSchedule::label) ?: "Doesn't repeat", style = FinanceType.body, color = c.text) },
+                    onClick = { onSelect(option); open = false },
                 )
             }
         }

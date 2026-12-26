@@ -88,14 +88,18 @@ import androidx.compose.foundation.layout.width
 fun SettingsScreen(repository: FinanceRepository, secrets: SecretStore, consultant: Consultant, backup: BackupManager) {
     var showCategories by rememberSaveable { mutableStateOf(false) }
     var showHomeCard by rememberSaveable { mutableStateOf(false) }
-    if (showHomeCard) {
+    var showRepeating by rememberSaveable { mutableStateOf(false) }
+    if (showRepeating) {
+        PlatformBackHandler { showRepeating = false }
+        RepeatingScreen(repository, onBack = { showRepeating = false })
+    } else if (showHomeCard) {
         PlatformBackHandler { showHomeCard = false }
         HomeCardScreen(repository, onBack = { showHomeCard = false })
     } else if (showCategories) {
         PlatformBackHandler { showCategories = false }
         CategoriesScreen(repository, onBack = { showCategories = false })
     } else {
-        SettingsHome(repository, secrets, consultant, backup, onCategories = { showCategories = true }, onHomeCard = { showHomeCard = true })
+        SettingsHome(repository, secrets, consultant, backup, onCategories = { showCategories = true }, onHomeCard = { showHomeCard = true }, onRepeating = { showRepeating = true })
     }
 }
 
@@ -110,7 +114,7 @@ private sealed interface Editing {
 }
 
 @Composable
-private fun SettingsHome(repository: FinanceRepository, secrets: SecretStore, consultant: Consultant, backup: BackupManager, onCategories: () -> Unit, onHomeCard: () -> Unit) {
+private fun SettingsHome(repository: FinanceRepository, secrets: SecretStore, consultant: Consultant, backup: BackupManager, onCategories: () -> Unit, onHomeCard: () -> Unit, onRepeating: () -> Unit) {
     val c = LocalFinanceColors.current
     val budget by repository.monthlyBudget.collectAsState(null)
     val startDay by repository.monthStartDay.collectAsState(1)
@@ -118,6 +122,7 @@ private fun SettingsHome(repository: FinanceRepository, secrets: SecretStore, co
     val categories by repository.allCategories.collectAsState(emptyList())
     val entries by repository.allEntries.collectAsState(emptyList())
     val notes by consultant.notes.collectAsState(emptyList())
+    val repeating by repository.repeating.collectAsState(emptyList())
     val usage by consultant.usage.collectAsState(emptyList())
     val home by repository.homeCardSettings.collectAsState(null)
     val scope = rememberCoroutineScope()
@@ -234,6 +239,15 @@ private fun SettingsHome(repository: FinanceRepository, secrets: SecretStore, co
         GroupCard(Modifier.padding(horizontal = 16.dp)) {
             ListRow(icon = FinanceIcons.Tag, title = "Categories", onClick = onCategories, showDivider = false) {
                 RowValue(categories.count { !it.archived }.toString())
+            }
+            ListRow(
+                icon = FinanceIcons.Repeat,
+                title = "Repeating",
+                subtitle = "Rent, bills and other regular entries",
+                onClick = onRepeating,
+                showDivider = true,
+            ) {
+                RowValue(if (repeating.isEmpty()) "None" else repeating.size.toString())
             }
         }
     }

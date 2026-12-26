@@ -87,6 +87,21 @@ interface CategoryDao {
 
     @Update
     suspend fun update(category: CategoryEntity)
+
+    @Query("SELECT COUNT(*) FROM entry WHERE categoryId = :id")
+    suspend fun entryCount(id: Long): Int
+
+    @Query("SELECT COUNT(*) FROM repeating WHERE categoryId = :id")
+    suspend fun repeatingCount(id: Long): Int
+
+    @Query("UPDATE entry SET categoryId = :to WHERE categoryId = :from")
+    suspend fun moveEntries(from: Long, to: Long)
+
+    @Query("UPDATE repeating SET categoryId = :to WHERE categoryId = :from")
+    suspend fun moveRepeating(from: Long, to: Long)
+
+    @Query("DELETE FROM category WHERE id = :id")
+    suspend fun delete(id: Long)
 }
 
 @Dao
@@ -136,8 +151,30 @@ interface NoteDao {
     @Query("DELETE FROM consultant_note WHERE id = :id")
     suspend fun delete(id: Long)
 
+    /** Notes saved by replies in one chat, for the "Remembered" lines under them. */
+    @Query("SELECT * FROM consultant_note WHERE messageId IN (SELECT id FROM chat_message WHERE conversationId = :conversationId) ORDER BY id")
+    fun observeForConversation(conversationId: Long): Flow<List<ConsultantNoteEntity>>
+
     @Query("DELETE FROM consultant_note")
     suspend fun deleteAll()
+}
+
+@Dao
+interface RepeatingDao {
+    @Query("SELECT * FROM repeating ORDER BY nextDate, id")
+    fun observeAll(): Flow<List<RepeatingEntity>>
+
+    @Query("SELECT * FROM repeating WHERE nextDate <= :today ORDER BY nextDate, id")
+    suspend fun due(today: String): List<RepeatingEntity>
+
+    @Insert
+    suspend fun insert(rule: RepeatingEntity): Long
+
+    @Update
+    suspend fun update(rule: RepeatingEntity)
+
+    @Query("DELETE FROM repeating WHERE id = :id")
+    suspend fun delete(id: Long)
 }
 
 @Dao
@@ -217,6 +254,7 @@ interface BackupDao {
     @Query("SELECT * FROM conversation ORDER BY id") suspend fun conversations(): List<ConversationEntity>
     @Query("SELECT * FROM chat_section ORDER BY id") suspend fun sections(): List<ChatSectionEntity>
     @Query("SELECT * FROM api_usage ORDER BY id") suspend fun usage(): List<ApiUsageEntity>
+    @Query("SELECT * FROM repeating ORDER BY id") suspend fun repeating(): List<RepeatingEntity>
 
     /**
      * Emits whenever any backed-up table changes (Room re-runs a query when a table it reads is written).
@@ -225,7 +263,8 @@ interface BackupDao {
     @Query(
         "SELECT (SELECT COUNT(*) FROM entry) + (SELECT COUNT(*) FROM account) + (SELECT COUNT(*) FROM category)" +
             " + (SELECT COUNT(*) FROM setting) + (SELECT COUNT(*) FROM chat_message) + (SELECT COUNT(*) FROM consultant_note)" +
-            " + (SELECT COUNT(*) FROM conversation) + (SELECT COUNT(*) FROM chat_section) + (SELECT COUNT(*) FROM api_usage)",
+            " + (SELECT COUNT(*) FROM conversation) + (SELECT COUNT(*) FROM chat_section) + (SELECT COUNT(*) FROM api_usage)" +
+            " + (SELECT COUNT(*) FROM repeating)",
     )
     fun changes(): Flow<Long>
 
@@ -238,6 +277,7 @@ interface BackupDao {
     @Query("DELETE FROM conversation") suspend fun clearConversations()
     @Query("DELETE FROM chat_section") suspend fun clearSections()
     @Query("DELETE FROM api_usage") suspend fun clearUsage()
+    @Query("DELETE FROM repeating") suspend fun clearRepeating()
 
     @Insert suspend fun insertAccounts(list: List<AccountEntity>)
     @Insert suspend fun insertCategories(list: List<CategoryEntity>)
@@ -248,4 +288,5 @@ interface BackupDao {
     @Insert suspend fun insertConversations(list: List<ConversationEntity>)
     @Insert suspend fun insertSections(list: List<ChatSectionEntity>)
     @Insert suspend fun insertUsage(list: List<ApiUsageEntity>)
+    @Insert suspend fun insertRepeating(list: List<RepeatingEntity>)
 }

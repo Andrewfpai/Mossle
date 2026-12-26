@@ -50,6 +50,7 @@ object FinanceIcons {
     val Download = strokeIcon("Download", "M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14")
     val Upload = strokeIcon("Upload", "M12 15V4M7.5 8.5 12 4l4.5 4.5M5 19.5h14")
     val Table = strokeIcon("Table", rect(4f, 5f, 16f, 14f, 2f), "M4 10h16M4 14.5h16M10 10v9")
+    val Repeat = strokeIcon("Repeat", "M4 11V9.5A2.5 2.5 0 0 1 6.5 7H19M16 4l3 3-3 3M20 13v1.5a2.5 2.5 0 0 1-2.5 2.5H5M8 20l-3-3 3-3")
     val Key = strokeIcon("Key", circle(8f, 15.5f, 3.5f), "M10.6 13 19 4.5M16 7.5l2.5 2.5M13.5 10l2 2")
 
     // Categories

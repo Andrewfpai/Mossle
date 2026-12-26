@@ -3,6 +3,7 @@ package com.personal.finance.ui.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,11 +16,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,33 +33,45 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.personal.finance.data.CategoryEntity
+import com.personal.finance.data.CategoryUse
+import com.personal.finance.data.Defaults
 import com.personal.finance.data.EntryType
 import com.personal.finance.data.FinanceRepository
 import com.personal.finance.theme.FinanceType
 import com.personal.finance.theme.LocalFinanceColors
-import com.personal.finance.ui.FieldBox
+import com.personal.finance.ui.CategoryDialog
 import com.personal.finance.ui.FinanceDialog
 import com.personal.finance.ui.FinanceIcons
 import com.personal.finance.ui.GroupCard
+import com.personal.finance.ui.IconChip
 import com.personal.finance.ui.ListRow
 import com.personal.finance.ui.Segmented
 import com.personal.finance.ui.categoryIcon
-import com.personal.finance.ui.CategoryDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** Expense and income categories: rename, change icon, add, hide. */
+private sealed interface CategoryAction {
+    data object Templates : CategoryAction
+    data object New : CategoryAction
+    data class Edit(val id: Long) : CategoryAction
+    data class Delete(val id: Long) : CategoryAction
+}
+
+/**
+ * Expense and income categories: add from ready-made ones (or your own), rename, change icon and
+ * delete any of them, the starting ones too. Deleting one that entries use asks where they go first.
+ */
 @Composable
-fun CategoriesScreen(repository: FinanceRepository, onBack: () -> Unit) {
+fun CategoriesScreen(repository: FinanceRepository, onBack: () -> Unit, startKind: EntryType = EntryType.EXPENSE) {
     val c = LocalFinanceColors.current
     val all by repository.allCategories.collectAsState(emptyList())
-    var kind by rememberSaveable { mutableStateOf(EntryType.EXPENSE) }
-    // -1 = nothing open, 0 = new category, otherwise the id being edited.
-    var editingId by rememberSaveable { mutableStateOf(-1L) }
+    var kind by rememberSaveable { mutableStateOf(if (startKind == EntryType.INCOME) EntryType.INCOME else EntryType.EXPENSE) }
+    var action by remember { mutableStateOf<CategoryAction?>(null) }
 
     val ofKind = all.filter { it.kind == kind }
     val shown = ofKind.filterNot { it.archived } + ofKind.filter { it.archived }
@@ -90,36 +104,240 @@ fun CategoriesScreen(repository: FinanceRepository, onBack: () -> Unit) {
         )
 
         GroupCard(Modifier.padding(horizontal = 16.dp)) {
-            shown.forEachIndexed { i, category ->
+            ListRow(
+                icon = FinanceIcons.Plus,
+                title = "Add categories",
+                subtitle = "Pick from ready-made ones, or make your own",
+                onClick = { action = CategoryAction.Templates },
+                showDivider = false,
+            )
+            shown.forEach { category ->
                 ListRow(
                     icon = categoryIcon(category.iconKey),
                     title = category.name,
                     subtitle = if (category.archived) "Hidden" else null,
                     dimmed = category.archived,
-                    onClick = { editingId = category.id },
-                    showDivider = i > 0,
+                    onClick = { action = CategoryAction.Edit(category.id) },
+                    showDivider = true,
                 )
             }
-            ListRow(
-                icon = FinanceIcons.Plus,
-                title = "Add category",
-                onClick = { editingId = 0L },
-                showDivider = shown.isNotEmpty(),
-            )
         }
         Text(
-            "Hidden categories leave the Add screen but keep their past entries. The Consultant reads these names, so use your own words.",
+            "Tap a category to rename it, change its icon or delete it. The Consultant reads these names, so use your own words.",
             style = FinanceType.caption,
             color = c.text3,
             modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp),
         )
     }
 
-    when (editingId) {
-        -1L -> Unit
-        0L -> CategoryDialog(repository, category = null, kind = kind, siblings = ofKind, onDone = { editingId = -1L })
-        else -> all.firstOrNull { it.id == editingId }?.let { category ->
-            CategoryDialog(repository, category, category.kind, all.filter { it.kind == category.kind }, onDone = { editingId = -1L })
+    when (val a = action) {
+        null -> Unit
+        CategoryAction.Templates -> TemplatesDialog(
+            repository = repository,
+            kind = kind,
+            existing = ofKind,
+            onOwn = { action = CategoryAction.New },
+            onDone = { action = null },
+        )
+        CategoryAction.New -> CategoryDialog(repository, category = null, kind = kind, siblings = ofKind, onDone = { action = null })
+        is CategoryAction.Edit -> all.firstOrNull { it.id == a.id }?.let { category ->
+            CategoryDialog(
+                repository = repository,
+                category = category,
+                kind = category.kind,
+                siblings = all.filter { it.kind == category.kind },
+                onDone = { action = null },
+                onDelete = { action = CategoryAction.Delete(category.id) },
+            )
+        }
+        is CategoryAction.Delete -> all.firstOrNull { it.id == a.id }?.let { category ->
+            DeleteCategoryDialog(
+                repository = repository,
+                category = category,
+                others = all.filter { it.kind == category.kind && it.id != category.id && !it.archived },
+                onDone = { action = null },
+            )
+        }
+    }
+}
+
+/** Ready-made categories: one tap adds one, so nothing needs typing. Ones already there show as added. */
+@Composable
+private fun TemplatesDialog(
+    repository: FinanceRepository,
+    kind: EntryType,
+    existing: List<CategoryEntity>,
+    onOwn: () -> Unit,
+    onDone: () -> Unit,
+) {
+    val c = LocalFinanceColors.current
+    val scope = rememberCoroutineScope()
+    var error by remember { mutableStateOf<String?>(null) }
+    val have = existing.map { it.name.trim().lowercase() }.toSet()
+
+    FinanceDialog(
+        title = if (kind == EntryType.INCOME) "Add income categories" else "Add expense categories",
+        onDismiss = onDone,
+        primaryLabel = "Done",
+        primaryEnabled = true,
+        showCancel = false,
+        error = error,
+        secondaryLabel = "Make your own",
+        secondaryWarns = false,
+        onSecondary = onOwn,
+        onPrimary = onDone,
+    ) {
+        Text("Tap to add. You can rename them or change the icon later.", style = FinanceType.caption, color = c.text3)
+        Defaults.templates(kind).chunked(4).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { template ->
+                    val added = template.name.lowercase() in have
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = !added, role = Role.Button, onClickLabel = "Add ${template.name}") {
+                                error = null
+                                scope.launch {
+                                    try {
+                                        repository.addCategoryTemplate(template, kind)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "Couldn't add ${template.name}"
+                                    }
+                                }
+                            }
+                            .semantics { selected = added }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        IconChip(categoryIcon(template.iconKey), size = 44, corner = 13, iconSize = 22, selected = added)
+                        Text(
+                            template.name,
+                            style = FinanceType.small,
+                            color = if (added) c.text else c.text2,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/**
+ * Deleting a category. Unused: a plain confirm. Used: a warning with how many entries use it, where
+ * they will move, and the choice to hide it instead so they stay as they are.
+ */
+@Composable
+private fun DeleteCategoryDialog(
+    repository: FinanceRepository,
+    category: CategoryEntity,
+    others: List<CategoryEntity>,
+    onDone: () -> Unit,
+) {
+    val c = LocalFinanceColors.current
+    val scope = rememberCoroutineScope()
+    var use by remember { mutableStateOf<CategoryUse?>(null) }
+    var moveTo by remember { mutableStateOf(others.firstOrNull { it.iconKey == "other" }?.id ?: others.firstOrNull()?.id) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(category.id) { use = repository.categoryUse(category.id) }
+
+    fun run(action: suspend () -> Unit) {
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                action()
+                onDone()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                busy = false
+                error = e.message ?: "Couldn't delete"
+            }
+        }
+    }
+
+    val u = use ?: return
+    val kindWord = category.kind.name.lowercase()
+    when {
+        others.isEmpty() -> FinanceDialog(
+            title = "Can't delete ${category.name}",
+            onDismiss = onDone,
+            primaryLabel = "OK",
+            primaryEnabled = true,
+            showCancel = false,
+            onPrimary = onDone,
+        ) {
+            Text("It's your only $kindWord category. Add another one first.", style = FinanceType.body, color = c.text2)
+        }
+        !u.inUse -> FinanceDialog(
+            title = "Delete ${category.name}?",
+            onDismiss = onDone,
+            primaryLabel = if (busy) "Deleting…" else "Delete",
+            destructive = true,
+            primaryEnabled = !busy,
+            error = error,
+            onPrimary = { run { repository.deleteCategory(category.id, moveTo = null) } },
+        ) {
+            Text("No entries use it, so nothing else changes.", style = FinanceType.body, color = c.text2)
+        }
+        else -> FinanceDialog(
+            title = "${category.name} is in use",
+            onDismiss = onDone,
+            primaryLabel = if (busy) "Deleting…" else "Move and delete",
+            destructive = true,
+            primaryEnabled = !busy && moveTo != null,
+            error = error,
+            secondaryLabel = "Hide instead",
+            secondaryWarns = false,
+            onSecondary = { run { repository.setCategoryHidden(category.id, true) } },
+            onPrimary = { run { repository.deleteCategory(category.id, moveTo) } },
+        ) {
+            val parts = buildList {
+                if (u.entries > 0) add(if (u.entries == 1) "1 entry" else "${u.entries} entries")
+                if (u.repeating > 0) add(if (u.repeating == 1) "1 repeating entry" else "${u.repeating} repeating entries")
+            }
+            Text(
+                "${parts.joinToString(" and ")} ${if (u.entries + u.repeating == 1) "uses" else "use"} ${category.name}. " +
+                    "Deleting it moves ${if (u.entries + u.repeating == 1) "it" else "them"} to the category you pick below, " +
+                    "and your reports will count ${if (u.entries + u.repeating == 1) "it" else "them"} there. This can't be undone.",
+                style = FinanceType.body,
+                color = c.text2,
+            )
+            Text("Move to", style = FinanceType.label, color = c.text2)
+            others.chunked(4).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { other ->
+                        val on = other.id == moveTo
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(role = Role.RadioButton) { moveTo = other.id }
+                                .semantics { selected = on }
+                                .padding(vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            IconChip(categoryIcon(other.iconKey), size = 40, corner = 12, iconSize = 20, selected = on)
+                            Text(other.name, style = FinanceType.small, color = if (on) c.text else c.text2, maxLines = 1)
+                        }
+                    }
+                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            Text(
+                "Or hide it: it leaves the Add screen and its entries stay as they are.",
+                style = FinanceType.caption,
+                color = c.text3,
+            )
         }
     }
 }

@@ -52,6 +52,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
@@ -64,6 +65,7 @@ import com.personal.finance.consultant.Problem
 import com.personal.finance.consultant.SavingPlan
 import com.personal.finance.data.ChatMessageEntity
 import com.personal.finance.data.ChatRole
+import com.personal.finance.data.ConsultantNoteEntity
 import com.personal.finance.data.FinanceRepository
 import com.personal.finance.domain.BudgetPeriod
 import com.personal.finance.theme.FinanceType
@@ -103,6 +105,10 @@ fun ConsultantScreen(
     val tz = remember { TimeZone.currentSystemDefault() }
     val chat by consultant.currentConversation.collectAsState(null)
     var showChats by rememberSaveable { mutableStateOf(false) }
+    val remembered by consultant.rememberedHere.collectAsState(emptyList())
+    val rememberedBy = remember(remembered) { remembered.groupBy { it.messageId } }
+    // What was undone in this visit, so the reply can say it was forgotten instead of just dropping the line.
+    var forgotten by remember { mutableStateOf(mapOf<Long, List<String>>()) }
 
     if (showChats) {
         ChatsScreen(consultant, onClose = { showChats = false })
@@ -149,6 +155,12 @@ fun ConsultantScreen(
                                 ChatRole.USER -> UserBubble(message.text)
                                 else -> AssistantMessage(
                                     message = message,
+                                    remembered = rememberedBy[message.id].orEmpty(),
+                                    forgotten = forgotten[message.id].orEmpty(),
+                                    onUndo = { note ->
+                                        consultant.deleteNote(note.id)
+                                        forgotten = forgotten + (message.id to (forgotten[message.id].orEmpty() + note.text))
+                                    },
                                     canAct = state.sending == null,
                                     onAnswer = { answer -> send(answer) },
                                     onUsePlan = { consultant.acceptPlan(message.id) },
@@ -278,6 +290,9 @@ private fun UserBubble(text: String) {
 @Composable
 private fun AssistantMessage(
     message: ChatMessageEntity,
+    remembered: List<ConsultantNoteEntity>,
+    forgotten: List<String>,
+    onUndo: (ConsultantNoteEntity) -> Unit,
     canAct: Boolean,
     onAnswer: (String) -> Unit,
     onUsePlan: () -> Unit,
@@ -295,8 +310,46 @@ private fun AssistantMessage(
                 modifier = Modifier.weight(1f).padding(top = 4.dp),
             )
         }
+        remembered.forEach { note -> MemoryLine(note.text, onUndo = { onUndo(note) }) }
+        forgotten.forEach { text -> MemoryLine(text, onUndo = null) }
         reply?.plan?.let { plan ->
             PlanCard(plan, accepted = message.planAccepted, canAct = canAct, onAnswer = onAnswer, onUse = onUsePlan, onChange = onChangePlan)
+        }
+    }
+}
+
+/** "Remembered: …" under the reply that saved it, with Undo; or, once undone, that it was forgotten. */
+@Composable
+private fun MemoryLine(text: String, onUndo: (() -> Unit)?) {
+    val c = LocalFinanceColors.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 40.dp, top = 8.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.surface)
+            .border(1.dp, c.line, RoundedCornerShape(12.dp))
+            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(FinanceIcons.Bookmark, contentDescription = null, tint = if (onUndo != null) c.icon else c.text3, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            if (onUndo != null) "Remembered: $text" else "Forgotten: $text",
+            style = FinanceType.caption.copy(textDecoration = if (onUndo != null) null else TextDecoration.LineThrough),
+            color = if (onUndo != null) c.text2 else c.text3,
+            modifier = Modifier.weight(1f).padding(vertical = 6.dp),
+        )
+        if (onUndo != null) {
+            Text(
+                "Undo",
+                style = FinanceType.label.copy(fontWeight = FontWeight.SemiBold),
+                color = c.icon,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(role = Role.Button, onClickLabel = "Forget this", onClick = onUndo)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            )
         }
     }
 }

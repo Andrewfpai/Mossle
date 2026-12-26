@@ -1,5 +1,6 @@
 package com.personal.finance.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -100,7 +101,44 @@ data class ConsultantNoteEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val text: String,
     val createdAt: Long,
+    /** The reply that saved it, so the chat can show "Remembered" under that reply with Undo. Null for older notes and plans. */
+    @ColumnInfo(defaultValue = "NULL") val messageId: Long? = null,
 )
+
+enum class Repeat { DAILY, WEEKLY, MONTHLY, YEARLY }
+
+/**
+ * An entry that comes back on a schedule, like rent or a phone plan. The app logs each one on its
+ * day by itself ([nextDate]); the entries it made are ordinary entries the user can change or delete.
+ */
+@Entity(
+    tableName = "repeating",
+    foreignKeys = [
+        ForeignKey(entity = AccountEntity::class, parentColumns = ["id"], childColumns = ["accountId"], onDelete = ForeignKey.RESTRICT),
+        ForeignKey(entity = AccountEntity::class, parentColumns = ["id"], childColumns = ["toAccountId"], onDelete = ForeignKey.RESTRICT),
+        ForeignKey(entity = CategoryEntity::class, parentColumns = ["id"], childColumns = ["categoryId"], onDelete = ForeignKey.RESTRICT),
+    ],
+    indices = [Index("accountId"), Index("toAccountId"), Index("categoryId")],
+)
+data class RepeatingEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val type: EntryType,
+    val amountFen: Long,
+    val categoryId: Long?,
+    val accountId: Long,
+    val toAccountId: Long?,
+    val note: String,
+    val repeat: Repeat,
+    /** The first day it happened, as an ISO date (2026-12-26). Monthly and yearly ones keep its day of the month. */
+    val startDate: String,
+    /** The next day an entry is due, as an ISO date. */
+    val nextDate: String,
+    /** The time of day each entry gets, in minutes after midnight. */
+    val minuteOfDay: Int,
+    val createdAt: Long,
+) {
+    val amount: Money get() = Money(amountFen)
+}
 
 /**
  * One chat with the Consultant, for the chat list. [id] is the conversationId its messages carry.

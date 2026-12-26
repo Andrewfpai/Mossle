@@ -11,12 +11,14 @@ import androidx.room.RoomDatabaseConstructor
         AccountEntity::class, CategoryEntity::class, EntryEntity::class, SettingEntity::class,
         ChatMessageEntity::class, ConsultantNoteEntity::class,
         ConversationEntity::class, ChatSectionEntity::class, ApiUsageEntity::class,
+        RepeatingEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
     // Each version only adds tables, so Room can upgrade existing data by itself.
     // 2: the Consultant's chat and notes. 3: the chat list, sections and API usage.
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
+    // 4: repeating entries, and which reply saved each note.
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)],
 )
 @ConstructedBy(AppDatabaseConstructor::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -29,6 +31,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun conversationDao(): ConversationDao
     abstract fun usageDao(): UsageDao
     abstract fun backupDao(): BackupDao
+    abstract fun repeatingDao(): RepeatingDao
 
     companion object {
         const val FILE_NAME = "finance.db"

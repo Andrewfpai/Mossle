@@ -11,6 +11,8 @@ import com.personal.finance.data.ConsultantNoteEntity
 import com.personal.finance.data.ConversationEntity
 import com.personal.finance.data.EntryEntity
 import com.personal.finance.data.EntryType
+import com.personal.finance.data.Repeat
+import com.personal.finance.data.RepeatingEntity
 import com.personal.finance.data.SettingEntity
 import com.personal.finance.domain.localDateTime
 import com.personal.finance.money.Money
@@ -40,6 +42,8 @@ data class BackupData(
     val conversations: List<ConversationEntity>,
     val sections: List<ChatSectionEntity>,
     val usage: List<ApiUsageEntity>,
+    /** Missing from backups made before repeating entries existed. */
+    val repeating: List<RepeatingEntity> = emptyList(),
     /** When the backup was made (epoch ms); 0 while building it. */
     val exportedAt: Long = 0,
 )
@@ -108,7 +112,7 @@ object BackupCodec {
                         text = o.str("text"), contentJson = o.strOrNull("contentJson"), planAccepted = o.bool("planAccepted"), createdAt = o.long("createdAt"),
                     )
                 },
-                notes = root.list("notes").map { o -> ConsultantNoteEntity(o.long("id"), o.str("text"), o.long("createdAt")) },
+                notes = root.list("notes").map { o -> ConsultantNoteEntity(o.long("id"), o.str("text"), o.long("createdAt"), o.longOrNull("messageId")) },
                 conversations = root.list("conversations").map { o ->
                     ConversationEntity(o.long("id"), o.str("title"), o.longOrNull("sectionId"), o.long("createdAt"), o.long("updatedAt"))
                 },
@@ -118,6 +122,14 @@ object BackupCodec {
                         id = o.long("id"), conversationId = o.long("conversationId"), model = o.str("model"),
                         inputTokens = o.long("inputTokens"), outputTokens = o.long("outputTokens"),
                         cacheReadTokens = o.long("cacheReadTokens"), cacheWriteTokens = o.long("cacheWriteTokens"), createdAt = o.long("createdAt"),
+                    )
+                },
+                repeating = root.list("repeating").map { o ->
+                    RepeatingEntity(
+                        id = o.long("id"), type = EntryType.valueOf(o.str("type")), amountFen = o.long("amountFen"),
+                        categoryId = o.longOrNull("categoryId"), accountId = o.long("accountId"), toAccountId = o.longOrNull("toAccountId"),
+                        note = o.str("note"), repeat = Repeat.valueOf(o.str("repeat")), startDate = o.str("startDate"),
+                        nextDate = o.str("nextDate"), minuteOfDay = o.long("minuteOfDay").toInt(), createdAt = o.long("createdAt"),
                     )
                 },
                 exportedAt = root.long("exportedAt"),
@@ -137,6 +149,9 @@ object BackupCodec {
         val broken = data.entries.any { e ->
             e.accountId !in accountIds || (e.toAccountId != null && e.toAccountId !in accountIds) ||
                 (e.categoryId != null && e.categoryId !in categoryIds)
+        } || data.repeating.any { r ->
+            r.accountId !in accountIds || (r.toAccountId != null && r.toAccountId !in accountIds) ||
+                (r.categoryId != null && r.categoryId !in categoryIds)
         }
         if (broken) throw BackupException("This backup file is damaged and can't be read.")
     }
@@ -163,7 +178,7 @@ object BackupCodec {
             put("id", it.id); put("conversationId", it.conversationId); put("role", it.role.name); put("text", it.text)
             put("contentJson", it.contentJson); put("planAccepted", it.planAccepted); put("createdAt", it.createdAt)
         })
-        put("notes", array(d.notes) { put("id", it.id); put("text", it.text); put("createdAt", it.createdAt) })
+        put("notes", array(d.notes) { put("id", it.id); put("text", it.text); put("createdAt", it.createdAt); put("messageId", it.messageId) })
         put("conversations", array(d.conversations) {
             put("id", it.id); put("title", it.title); put("sectionId", it.sectionId); put("createdAt", it.createdAt); put("updatedAt", it.updatedAt)
         })
@@ -172,6 +187,11 @@ object BackupCodec {
             put("id", it.id); put("conversationId", it.conversationId); put("model", it.model)
             put("inputTokens", it.inputTokens); put("outputTokens", it.outputTokens)
             put("cacheReadTokens", it.cacheReadTokens); put("cacheWriteTokens", it.cacheWriteTokens); put("createdAt", it.createdAt)
+        })
+        put("repeating", array(d.repeating) {
+            put("id", it.id); put("type", it.type.name); put("amountFen", it.amountFen); put("categoryId", it.categoryId)
+            put("accountId", it.accountId); put("toAccountId", it.toAccountId); put("note", it.note); put("repeat", it.repeat.name)
+            put("startDate", it.startDate); put("nextDate", it.nextDate); put("minuteOfDay", it.minuteOfDay); put("createdAt", it.createdAt)
         })
     }
 

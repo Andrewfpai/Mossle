@@ -87,6 +87,11 @@ class Consultant(
 
     val notes: Flow<List<ConsultantNoteEntity>> = noteDao.observeAll()
 
+    /** Notes saved by replies in the current chat, shown as "Remembered" under the reply that saved them. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val rememberedHere: Flow<List<ConsultantNoteEntity>> =
+        conversationId.flatMapLatest { id -> if (id == null) flowOf(emptyList()) else noteDao.observeForConversation(id) }
+
     init {
         // A question cut off by the app closing has no answer; drop it so the chat stays valid.
         scope.launch {
@@ -235,7 +240,7 @@ class Consultant(
         }
         return when (result) {
             is ClaudeResult.Answer -> {
-                chatDao.insert(
+                val replyId = chatDao.insert(
                     ChatMessageEntity(
                         conversationId = conversation,
                         role = ChatRole.ASSISTANT,
@@ -244,7 +249,7 @@ class Consultant(
                         createdAt = clock.now().toEpochMilliseconds(),
                     ),
                 )
-                ConsultantReply.parse(result.text)?.remember?.forEach { addNote(it) }
+                ConsultantReply.parse(result.text)?.remember?.forEach { addNote(it, messageId = replyId) }
                 val existing = conversationDao.get(conversation)
                 if (existing == null) {
                     conversationDao.insert(ConversationEntity(conversation, titleFrom(question), createdAt = now, updatedAt = now))
@@ -295,8 +300,8 @@ class Consultant(
         )
     }
 
-    private suspend fun addNote(text: String) {
-        noteDao.insert(ConsultantNoteEntity(text = text.take(500), createdAt = clock.now().toEpochMilliseconds()))
+    private suspend fun addNote(text: String, messageId: Long? = null) {
+        noteDao.insert(ConsultantNoteEntity(text = text.take(500), createdAt = clock.now().toEpochMilliseconds(), messageId = messageId))
     }
 
     private fun ChatMessageEntity.toTurn(): Turn = when (role) {

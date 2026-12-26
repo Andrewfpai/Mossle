@@ -93,8 +93,6 @@ class HomeCardData(
     val spent: Money = Ledger.spent(month)
     val status = budget?.let { Ledger.budgetStatus(it, spent, period, today) }
     val daysLeft: Int = period.days - period.dayNumber(today) + 1
-    val slices: List<Week> = period.fourSlices()
-    val perSlice: List<Money> = Ledger.spentPerWeek(month, slices, timeZone)
     val expensesByDate: Map<LocalDate, List<EntryEntity>> =
         month.filter { it.type == EntryType.EXPENSE }.groupBy { it.localDateTime(timeZone).date }
     val spentToday: Money = Money(expensesByDate[today].orEmpty().sumOf { it.amountFen })
@@ -417,7 +415,6 @@ private fun AccountsTop(data: HomeCardData) {
 @Composable
 private fun CardBottomPart(bottom: CardBottom, data: HomeCardData) {
     when (bottom) {
-        CardBottom.WEEKS -> BottomFrame { WeekStrip(data.slices, data.perSlice, data.today) }
         CardBottom.LAST_7_DAYS -> BottomFrame { LastSevenDays(data) }
         CardBottom.CATEGORIES -> BottomFrame { TopCategories(data) }
         CardBottom.ACCOUNTS -> BottomFrame { AccountTiles(data) }
@@ -435,31 +432,6 @@ private fun BottomFrame(content: @Composable () -> Unit) {
             .drawBehind { drawLine(Color.White.copy(alpha = 0.14f), Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
             .padding(top = 12.dp),
     ) { content() }
-}
-
-/** Four slices of the month, the last one longer; the current one is gold. */
-@Composable
-private fun WeekStrip(weeks: List<Week>, perWeek: List<Money>, today: LocalDate) {
-    val c = LocalFinanceColors.current
-    val dim = c.onCard.copy(alpha = 0.68f)
-    val max = perWeek.maxOfOrNull { it.fen }?.takeIf { it > 0 } ?: 1L
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        weeks.forEachIndexed { i, week ->
-            val isNow = today in week
-            val isFuture = week.start > today
-            val amount = perWeek.getOrElse(i) { Money.ZERO }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Bar(amount, max, isNow, isFuture)
-                Text(
-                    if (isFuture) "—" else amount.formatWhole(),
-                    style = FinanceType.figureSmall.copy(fontWeight = if (isNow) FontWeight.Medium else FontWeight.Normal),
-                    color = if (isFuture) dim else c.onCard,
-                    maxLines = 1,
-                )
-                Text(week.label, style = FinanceType.tabLabel.copy(fontWeight = FontWeight.Normal), color = if (isNow) c.onCard else dim)
-            }
-        }
-    }
 }
 
 /** The last seven days, today last and gold. */

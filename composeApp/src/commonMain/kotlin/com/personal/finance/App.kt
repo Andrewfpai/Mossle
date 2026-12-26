@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
+import kotlinx.datetime.TimeZone
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,7 +37,15 @@ import com.personal.finance.ui.add.AddScreen
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
 fun App(repository: FinanceRepository, secrets: SecretStore, consultant: Consultant, backup: BackupManager) {
-    LaunchedEffect(Unit) { repository.ensureSeeded() }
+    LaunchedEffect(Unit) {
+        repository.ensureSeeded()
+        // Repeating entries are logged on their day, whenever the app is open (or next opened).
+        val tz = TimeZone.currentSystemDefault()
+        while (true) {
+            runCatching { repository.logDueRepeating(tz) }
+            delay(15 * 60_000L)
+        }
+    }
 
     FinanceTheme {
         val c = LocalFinanceColors.current

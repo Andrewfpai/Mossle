@@ -114,6 +114,7 @@ class BackupManager(
         conversations = dao.conversations(),
         sections = dao.sections(),
         usage = dao.usage(),
+        repeating = dao.repeating(),
     )
 
     suspend fun exportJson(): String = BackupCodec.encode(snapshot().copy(exportedAt = clock.now().toEpochMilliseconds()))
@@ -128,11 +129,12 @@ class BackupManager(
         lock.withLock {
             db.useWriterConnection { transactor ->
                 transactor.immediateTransaction {
-                    dao.clearUsage(); dao.clearMessages(); dao.clearConversations(); dao.clearSections(); dao.clearNotes()
+                    dao.clearUsage(); dao.clearRepeating(); dao.clearMessages(); dao.clearConversations(); dao.clearSections(); dao.clearNotes()
                     dao.clearEntries(); dao.clearCategories(); dao.clearAccounts(); dao.clearSettings()
                     dao.insertAccounts(data.accounts)
                     dao.insertCategories(data.categories)
                     dao.insertEntries(data.entries)
+                    dao.insertRepeating(data.repeating)
                     dao.upsertSettings(data.settings.filterNot { it.key.startsWith(BACKUP_PREFIX) })
                     dao.insertSections(data.sections)
                     dao.insertConversations(data.conversations)

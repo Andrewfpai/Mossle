@@ -4,12 +4,19 @@ import androidx.room.immediateTransaction
 import androidx.room.useWriterConnection
 import com.personal.finance.domain.EntryDraft
 import com.personal.finance.domain.Ledger
+import com.personal.finance.domain.RepeatSchedule
 import com.personal.finance.money.Money
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
+import kotlinx.datetime.toLocalDateTime
 
 /** The one place screens read and write data. Everything is on the phone, so it all works offline. */
 class FinanceRepository(
@@ -20,6 +27,10 @@ class FinanceRepository(
     private val accountDao = db.accountDao()
     private val categoryDao = db.categoryDao()
     private val settingDao = db.settingDao()
+    private val repeatingDao = db.repeatingDao()
+
+    /** Repeating entries, the next one due first. */
+    val repeating: Flow<List<RepeatingEntity>> = repeatingDao.observeAll()
 
     /** Includes archived accounts, so old entries can still show their account name. */
     val allAccounts: Flow<List<AccountEntity>> = accountDao.observeAll()
@@ -52,7 +63,7 @@ class FinanceRepository(
     ) { top, bottom, pace, oldBig, oldStrip ->
         HomeCardSettings(
             top = CardTop.fromKey(top) ?: if (oldBig == "spent") CardTop.SPENT else CardTop.LEFT,
-            bottom = CardBottom.fromKey(bottom) ?: if (oldStrip == "0") CardBottom.NONE else CardBottom.WEEKS,
+            bottom = CardBottom.fromKey(bottom) ?: if (oldStrip == "0") CardBottom.NONE else CardBottom.CATEGORIES,
             showPaceBar = pace != "0",
         )
     }
@@ -89,6 +100,74 @@ class FinanceRepository(
         settingDao.put(SettingEntity(KEY_LAST_ACCOUNT_ID, draft.accountId.toString()))
         return id
     }
+
+    /**
+     * Saves [draft] as a new entry that repeats from its day on. If that day is in the past, the
+     * entries it would have made since then are logged straight away.
+     */
+    suspend fun addRepeatingEntry(draft: EntryDraft, repeat: Repeat, tz: TimeZone): Long {
+        val id = addEntry(draft)
+        val at = draft.occurredAt.toLocalDateTime(tz)
+        val isTransfer = draft.type == EntryType.TRANSFER
+        repeatingDao.insert(
+            RepeatingEntity(
+                type = draft.type,
+                amountFen = draft.amount.fen,
+                categoryId = if (isTransfer) null else draft.categoryId,
+                accountId = draft.accountId!!,
+                toAccountId = if (isTransfer) draft.toAccountId else null,
+                note = draft.note.trim(),
+                repeat = repeat,
+                startDate = at.date.toString(),
+                nextDate = RepeatSchedule.nextAfter(at.date, repeat, at.date).toString(),
+                minuteOfDay = at.hour * 60 + at.minute,
+                createdAt = clock.now().toEpochMilliseconds(),
+            ),
+        )
+        logDueRepeating(tz)
+        return id
+    }
+
+    /**
+     * Logs every repeating entry that is due by today. Safe to call often: each rule moves on to its
+     * next day in the same transaction, so nothing is logged twice. Returns how many were logged.
+     */
+    suspend fun logDueRepeating(tz: TimeZone): Int {
+        val today = clock.now().toLocalDateTime(tz).date
+        return db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                var logged = 0
+                for (rule in repeatingDao.due(today.toString())) {
+                    val start = LocalDate.parse(rule.startDate)
+                    val days = RepeatSchedule.dueDates(start, rule.repeat, LocalDate.parse(rule.nextDate), today)
+                    val time = LocalTime(rule.minuteOfDay / 60, rule.minuteOfDay % 60)
+                    val now = clock.now().toEpochMilliseconds()
+                    for (day in days) {
+                        entryDao.insert(
+                            EntryEntity(
+                                type = rule.type,
+                                amountFen = rule.amountFen,
+                                categoryId = rule.categoryId,
+                                accountId = rule.accountId,
+                                toAccountId = rule.toAccountId,
+                                note = rule.note,
+                                occurredAt = LocalDateTime(day, time).toInstant(tz).toEpochMilliseconds(),
+                                createdAt = now,
+                                updatedAt = now,
+                            ),
+                        )
+                    }
+                    val last = days.lastOrNull() ?: continue
+                    repeatingDao.update(rule.copy(nextDate = RepeatSchedule.nextAfter(start, rule.repeat, last).toString()))
+                    logged += days.size
+                }
+                logged
+            }
+        }
+    }
+
+    /** Stops a repeating entry. The entries it already logged stay. */
+    suspend fun stopRepeating(id: Long) = repeatingDao.delete(id)
 
     suspend fun entry(id: Long): EntryEntity? = entryDao.get(id)
 
@@ -180,6 +259,32 @@ class FinanceRepository(
         categoryDao.update(category.copy(archived = hidden))
     }
 
+    /** How many entries (and repeating entries) use a category, to warn before deleting it. */
+    suspend fun categoryUse(id: Long): CategoryUse = CategoryUse(categoryDao.entryCount(id), categoryDao.repeatingCount(id))
+
+    /**
+     * Deletes a category. If entries use it, they (and any repeating entries) move to [moveTo] first,
+     * so no entry is left without a category. Each kind keeps at least one category.
+     */
+    suspend fun deleteCategory(id: Long, moveTo: Long?) {
+        db.useWriterConnection { transactor -> transactor.immediateTransaction {
+            val category = requireNotNull(categoryDao.get(id)) { "Category not found" }
+            require(categoryDao.visible(category.kind.name).any { it.id != id }) { "Keep at least one ${category.kind.name.lowercase()} category" }
+            val used = categoryDao.entryCount(id) + categoryDao.repeatingCount(id) > 0
+            if (used) {
+                val target = requireNotNull(moveTo?.let { categoryDao.get(it) }) { "Choose where its entries go" }
+                require(target.id != id && target.kind == category.kind) { "Choose another ${category.kind.name.lowercase()} category" }
+                categoryDao.moveEntries(id, target.id)
+                categoryDao.moveRepeating(id, target.id)
+            }
+            categoryDao.delete(id)
+        } }
+    }
+
+    /** Adds a ready-made category, at the end of its list. Returns its id. */
+    suspend fun addCategoryTemplate(template: CategoryTemplate, kind: EntryType): Long =
+        saveCategory(null, template.name, template.iconKey, kind)
+
     /** Adds the default categories and accounts on first launch. Safe to call every launch. */
     suspend fun ensureSeeded() {
         if (categoryDao.count() == 0) categoryDao.insertAll(Defaults.categories())
@@ -197,4 +302,8 @@ class FinanceRepository(
         private const val KEY_HOME_BIG_NUMBER = "home_big_number"
         private const val KEY_HOME_WEEK_STRIP = "home_week_strip"
     }
+}
+
+data class CategoryUse(val entries: Int, val repeating: Int) {
+    val inUse: Boolean get() = entries > 0 || repeating > 0
 }

@@ -10,8 +10,8 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -261,10 +261,14 @@ fun FinanceDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = LocalFinanceColors.current
+    // Read from the app's window before the dialog opens its own: a long dialog is capped to the
+    // screen (less room for the system bars), so only its middle scrolls and its buttons stay in view.
+    val screenHeight = screenHeight()
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .then(if (screenHeight > 0.dp) Modifier.heightIn(max = screenHeight - 100.dp) else Modifier)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
                 .background(c.surface)

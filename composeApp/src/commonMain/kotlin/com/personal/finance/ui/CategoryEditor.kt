@@ -47,6 +47,8 @@ fun CategoryDialog(
     siblings: List<CategoryEntity>,
     onDone: () -> Unit,
     onSaved: (Long) -> Unit = {},
+    /** Shown as "Delete" for an existing category; the caller warns first if entries use it. */
+    onDelete: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     var name by rememberSaveable { mutableStateOf(category?.name.orEmpty()) }
@@ -85,9 +87,16 @@ fun CategoryDialog(
         secondaryLabel = when {
             category == null -> null
             category.archived -> "Show"
+            onDelete != null -> "Delete"
             else -> "Hide"
         },
-        onSecondary = { if (category != null) run { repository.setCategoryHidden(category.id, !category.archived) } },
+        onSecondary = {
+            when {
+                category == null -> Unit
+                !category.archived && onDelete != null -> onDelete()
+                else -> run { repository.setCategoryHidden(category.id, !category.archived) }
+            }
+        },
         onPrimary = { run { onSaved(repository.saveCategory(category?.id, name, iconKey, kind)) } },
     ) {
         FieldBox(
