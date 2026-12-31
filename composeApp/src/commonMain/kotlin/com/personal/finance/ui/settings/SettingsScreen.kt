@@ -57,6 +57,7 @@ import com.personal.finance.theme.FinanceType
 import com.personal.finance.theme.LocalFinanceColors
 import com.personal.finance.ui.AmountText
 import com.personal.finance.ui.FieldBox
+import com.personal.finance.ui.GroupedDigits
 import com.personal.finance.ui.FinanceDialog
 import com.personal.finance.ui.FinanceIcons
 import com.personal.finance.ui.GroupCard
@@ -428,8 +429,9 @@ private fun BudgetDialog(repository: FinanceRepository, budget: Money?, startDay
             value = amountText,
             onValue = { amountText = it.replace(',', '.').filter { ch -> ch.isDigit() || ch == '.' }.take(12) },
             prefix = Currencies.main.symbol.trim(),
-            placeholder = "3000",
+            placeholder = "3,000",
             textStyle = FinanceType.figure,
+            visualTransformation = GroupedDigits,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
         )
         FieldBox(
@@ -529,8 +531,9 @@ private fun AccountDialog(
             value = balanceText,
             onValue = { text -> balanceText = text.replace(',', '.').filter { it.isDigit() || it == '.' || it == '-' || it == '−' }.take(16) },
             prefix = currency.symbol.trim(),
-            placeholder = "0.00",
+            placeholder = if (currency.decimals == 0) "0" else "0.00",
             textStyle = FinanceType.figure,
+            visualTransformation = GroupedDigits,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
         )
         Text(

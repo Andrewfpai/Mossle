@@ -75,6 +75,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import com.personal.finance.ui.FieldBox
+import com.personal.finance.ui.GroupedDigits
+import com.personal.finance.money.DigitGrouping
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -356,8 +358,9 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
                             value = receivedText,
                             onValue = { text -> receivedText = text.replace(',', '.').filter { it.isDigit() || it == '.' }.take(16) },
                             prefix = toCurrency.symbol.trim(),
-                            placeholder = estimatedReceived?.let { Money.editText(it).ifEmpty { "0" } } ?: "0",
+                            placeholder = estimatedReceived?.let { DigitGrouping.group(Money.editText(it).ifEmpty { "0" }) } ?: "0",
                             textStyle = FinanceType.figure,
+                            visualTransformation = GroupedDigits,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                         )
                         Text(

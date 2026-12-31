@@ -1,6 +1,10 @@
 package com.personal.finance.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import com.personal.finance.money.DigitGrouping
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -440,4 +444,16 @@ fun SearchField(value: String, onValue: (String) -> Unit, placeholder: String, m
             )
         }
     }
+}
+
+/** Shows a typed amount with thousands commas ("120,000,000") while the text itself stays plain digits. */
+val GroupedDigits = VisualTransformation { text ->
+    val m = DigitGrouping.map(text.text)
+    TransformedText(
+        AnnotatedString(m.text),
+        object : OffsetMapping {
+            override fun originalToTransformed(offset: Int) = m.toGrouped[offset.coerceIn(0, text.length)]
+            override fun transformedToOriginal(offset: Int) = m.toRaw[offset.coerceIn(0, m.text.length)]
+        },
+    )
 }
