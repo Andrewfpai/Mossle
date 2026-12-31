@@ -61,5 +61,15 @@ class ConsultantReplyTest {
         val format = body["output_config"]!!.jsonObject["format"]!!.jsonObject
         assertEquals("json_schema", format["type"]!!.jsonPrimitive.content)
         assertEquals("default", body["fallbacks"]!!.jsonPrimitive.content)
+        assertEquals("medium", body["output_config"]!!.jsonObject["effort"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun requestUsesTheChosenModelAndEffort() {
+        val body = buildRequestBody(listOf(Turn.User("Hi")), ClaudeModel.HAIKU, ClaudeEffort.XHIGH)
+        assertEquals("claude-haiku-5-5", body["model"]!!.jsonPrimitive.content)
+        assertEquals("xhigh", body["output_config"]!!.jsonObject["effort"]!!.jsonPrimitive.content)
+        assertEquals(ClaudeModel.DEFAULT, ClaudeModel.fromId("claude-something-old"))
+        assertEquals(ClaudeEffort.MEDIUM, ClaudeEffort.fromKey(null))
     }
 }

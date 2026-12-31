@@ -35,11 +35,14 @@ object MoneyBrief {
         today: LocalDate,
         timeZone: TimeZone,
         notes: List<String>,
+        fx: Fx = Fx.single(),
     ): String {
         val period = BudgetPeriod.containing(today, monthStartDay)
         val earlier = generateSequence(period) { BudgetPeriod.containing(it.start.minus(1, DateTimeUnit.DAY), monthStartDay) }
             .drop(1).take(EARLIER_MONTHS).toList()
-        val byPeriod = (listOf(period) + earlier).associateWith { p -> entries.filter { it.localDateTime(timeZone).date in p } }
+        // Listed as logged (in each account's currency); totalled in the main currency, at each entry's day's rate.
+        val byPeriodRaw = (listOf(period) + earlier).associateWith { p -> entries.filter { it.localDateTime(timeZone).date in p } }
+        val byPeriod = byPeriodRaw.mapValues { (_, list) -> fx.inMain(list) }
         val thisMonth = byPeriod.getValue(period)
         val byId = categories.associateBy { it.id }
         // Entries name the subcategory too ("Transport · Taxi"); the table totals main categories.
@@ -48,7 +51,10 @@ object MoneyBrief {
 
         return buildString {
             appendLine("MONEY SUMMARY. Worked out by the app from everything logged; the figures are exact, so use them as given.")
-            appendLine("Today: ${today.label()}. Currency: RMB (¥).")
+            appendLine("Today: ${today.label()}. Main currency: ${fx.main.name} (${fx.main.code}); every total and the budget are in it.")
+            if (!fx.isSingleCurrency) {
+                appendLine("Some accounts hold other currencies. Their entries are converted at the exchange rate of the entry's day; balances at today's rate.")
+            }
             appendLine()
 
             appendLine("THIS BUDGET MONTH")
@@ -110,17 +116,21 @@ object MoneyBrief {
             appendLine()
 
             appendLine("ACCOUNTS (balance right now)")
-            accounts.forEach { account ->
+            val balances = accounts.map { it to Ledger.balance(it, entries) }
+            balances.forEach { (account, balance) ->
                 val hidden = if (account.archived) ", hidden" else ""
-                appendLine("- ${account.name} (${account.kind.label()}$hidden): ${Ledger.balance(account, entries).format()}")
+                val currency = fx.currencyOf(account)
+                val inMain = if (currency.code == fx.main.code) "" else
+                    fx.convertNow(balance.fen, currency, fx.main, today)?.let { " (about ${Money(it).format(fx.main)})" } ?: " (no exchange rate yet)"
+                appendLine("- ${account.name} (${account.kind.label()}, ${currency.code}$hidden): ${balance.format(currency)}$inMain")
             }
-            appendLine("- Total: ${Money(accounts.sumOf { Ledger.balance(it, entries).fen }).format()}")
+            appendLine("- Total: ${fx.total(balances, today).format(fx.main)}")
             appendLine()
 
-            appendEntries("ENTRIES THIS MONTH", thisMonth, timeZone, categoryName, accountName)
+            appendEntries("ENTRIES THIS MONTH", byPeriodRaw.getValue(period), timeZone, categoryName, accountName, fx)
             earlier.firstOrNull()?.let { last ->
                 appendLine()
-                appendEntries("ENTRIES LAST MONTH (${last.label()})", byPeriod.getValue(last), timeZone, categoryName, accountName)
+                appendEntries("ENTRIES LAST MONTH (${last.label()})", byPeriodRaw.getValue(last), timeZone, categoryName, accountName, fx)
             }
             appendLine()
 
@@ -136,6 +146,7 @@ object MoneyBrief {
         timeZone: TimeZone,
         categoryName: Map<Long, String>,
         accountName: Map<Long, String>,
+        fx: Fx,
     ) {
         val sorted = entries.sortedWith(compareBy<EntryEntity> { it.occurredAt }.thenBy { it.id })
         val listed = sorted.takeLast(MAX_ENTRIES_LISTED)
@@ -144,10 +155,19 @@ object MoneyBrief {
         if (listed.size < sorted.size) appendLine("- (${sorted.size - listed.size} older entries not listed; the totals above include them)")
         listed.forEach { e ->
             val account = accountName[e.accountId] ?: "?"
+            val currency = fx.currencyOf(e)
+            // "Rp150,000 (about ¥68.40)" for an entry in another currency.
+            val amount = e.amount.format(currency) +
+                if (currency.code == fx.main.code || e.type == EntryType.TRANSFER) "" else " (about ${Money(fx.toMain(e)).format(fx.main)})"
             val what = when (e.type) {
-                EntryType.EXPENSE -> "expense ${e.amount.format()} | ${e.categoryId?.let(categoryName::get) ?: "Uncategorised"} | $account"
-                EntryType.INCOME -> "income ${e.amount.format()} | ${e.categoryId?.let(categoryName::get) ?: "Uncategorised"} | $account"
-                EntryType.TRANSFER -> "transfer ${e.amount.format()} | $account → ${e.toAccountId?.let(accountName::get) ?: "?"}"
+                EntryType.EXPENSE -> "expense $amount | ${e.categoryId?.let(categoryName::get) ?: "Uncategorised"} | $account"
+                EntryType.INCOME -> "income $amount | ${e.categoryId?.let(categoryName::get) ?: "Uncategorised"} | $account"
+                EntryType.TRANSFER -> {
+                    val to = e.toAccountId
+                    val received = to?.let { fx.currencyOf(it) }?.takeIf { it.code != currency.code }
+                        ?.let { " (${Money(e.receivedFen).format(it)} arrived)" }.orEmpty()
+                    "transfer $amount$received | $account → ${to?.let(accountName::get) ?: "?"}"
+                }
             }
             val note = if (e.note.isBlank()) "" else " | note: \"${e.note.replace('\n', ' ')}\""
             appendLine("- ${e.localDateTime(timeZone).label()} | $what$note")

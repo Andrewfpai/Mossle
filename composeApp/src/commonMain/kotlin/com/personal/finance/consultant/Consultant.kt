@@ -224,7 +224,7 @@ class Consultant(
         }
 
         val turns = chatDao.conversation(conversation).map { it.toTurn() }
-        val result = api.ask(key, turns)
+        val result = api.ask(key, turns, repository.claudeModel.first(), repository.claudeEffort.first())
         result.usage.forEach { u ->
             usageDao.insert(
                 ApiUsageEntity(
@@ -297,6 +297,7 @@ class Consultant(
             today = clock.now().toLocalDateTime(tz).date,
             timeZone = tz,
             notes = noteDao.all().map { it.text },
+            fx = repository.fx(tz).first(),
         )
     }
 

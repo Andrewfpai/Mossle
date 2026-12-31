@@ -52,20 +52,26 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.personal.finance.money.Currencies
+import com.personal.finance.money.Currency
 import com.personal.finance.money.Money
 import com.personal.finance.theme.FinanceColors
 import com.personal.finance.theme.FinanceType
 import com.personal.finance.theme.LocalFinanceColors
 
-/** "¥16" with ".00" smaller and dimmer, as in the design. Negative amounts get "−". */
+/** "¥16" with ".00" smaller and dimmer, as in the design. Negative amounts get "−". Rupiah and yen have no decimals. */
 @Composable
-fun AmountText(amount: Money, style: TextStyle, color: Color, prefix: String = "") {
+fun AmountText(amount: Money, style: TextStyle, color: Color, prefix: String = "", currency: Currency = Currencies.main) {
     val c = LocalFinanceColors.current
     val sign = if (amount.isNegative) "−" else ""
     Text(
         buildAnnotatedString {
-            append("$prefix$sign¥${amount.yuanPart}")
-            withStyle(SpanStyle(fontSize = 0.76.em, color = if (color == c.text) c.text2 else color)) { append(".${amount.fenPart}") }
+            if (currency.decimals == 0) {
+                append("$prefix$sign${currency.symbol}${amount.roundedPart}")
+            } else {
+                append("$prefix$sign${currency.symbol}${amount.yuanPart}")
+                withStyle(SpanStyle(fontSize = 0.76.em, color = if (color == c.text) c.text2 else color)) { append(".${amount.fenPart}") }
+            }
         },
         style = style,
         color = color,

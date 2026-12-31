@@ -21,6 +21,8 @@ data class AccountEntity(
     val sortOrder: Int = 0,
     /** Archived accounts disappear from pickers but keep their old entries. */
     val archived: Boolean = false,
+    /** ISO code of what the account holds (CNY, IDR, USD). Its balance and entries are in it. */
+    @ColumnInfo(defaultValue = "CNY") val currency: String = "CNY",
 )
 
 @Entity(tableName = "category", indices = [Index("kind"), Index("parentId")])
@@ -72,8 +74,16 @@ data class EntryEntity(
     val occurredAt: Long,
     val createdAt: Long,
     val updatedAt: Long,
+    /**
+     * For a transfer between accounts in different currencies: what arrived, in the receiving
+     * account's currency (Rp1,000,000 out, ¥450 in). Null when it's the same as [amountFen].
+     */
+    @ColumnInfo(defaultValue = "NULL") val toAmountFen: Long? = null,
 ) {
     val amount: Money get() = Money(amountFen)
+
+    /** What the receiving account got from a transfer. */
+    val receivedFen: Long get() = toAmountFen ?: amountFen
 }
 
 @Entity(tableName = "setting")
@@ -143,9 +153,23 @@ data class RepeatingEntity(
     /** The time of day each entry gets, in minutes after midnight. */
     val minuteOfDay: Int,
     val createdAt: Long,
+    /** Same as [EntryEntity.toAmountFen]. */
+    @ColumnInfo(defaultValue = "NULL") val toAmountFen: Long? = null,
 ) {
     val amount: Money get() = Money(amountFen)
 }
+
+/**
+ * One day's exchange rate: how many units of [currency] one euro bought on [day] (days since
+ * 1970-01-01), from the European Central Bank. Only working days have rates; a weekend uses Friday's.
+ * Not backed up: they can always be downloaded again.
+ */
+@Entity(tableName = "fx_rate", primaryKeys = ["currency", "day"])
+data class FxRateEntity(
+    val currency: String,
+    val day: Int,
+    val perEur: Double,
+)
 
 /**
  * One chat with the Consultant, for the chat list. [id] is the conversationId its messages carry.

@@ -73,6 +73,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import com.personal.finance.ui.FieldBox
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -82,6 +84,9 @@ import com.personal.finance.data.EntryEntity
 import com.personal.finance.data.EntryType
 import com.personal.finance.data.Repeat
 import com.personal.finance.domain.RepeatSchedule
+import com.personal.finance.domain.Fx
+import com.personal.finance.money.Currencies
+import com.personal.finance.money.Currency
 import com.personal.finance.money.Money
 import com.personal.finance.ui.FinanceDialog
 import com.personal.finance.ui.PlatformBackHandler
@@ -153,10 +158,20 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
     // Only a new entry can be made to repeat; repeating ones are managed in Settings › Repeating.
     var repeat by rememberSaveable { mutableStateOf<Repeat?>(null) }
     val history by remember { if (editing == null) repository.allEntries else flowOf(emptyList()) }.collectAsState(emptyList())
+    val fx by remember { repository.fx(tz) }.collectAsState(Fx.single(Currencies.main))
+    // A transfer between currencies: what arrives, typed in ("" means use today's rate).
+    var receivedText by rememberSaveable { mutableStateOf(editing?.toAmountFen?.let { Money.editText(Money(it)) } ?: "") }
     val openedNow = remember { Clock.System.now() }
 
     val date = LocalDate.fromEpochDays(dateDays)
     val kindCategories = categories.orEmpty().filter { it.kind == type }
+    val accountById = accounts.orEmpty().associateBy { it.id }
+    // The amount is in the account's currency: Rp for a rupiah account.
+    val currency = Currencies.of(accountId?.let(accountById::get)?.currency ?: Currencies.main.code)
+    val toCurrency = Currencies.of(toAccountId?.let(accountById::get)?.currency ?: currency.code)
+    val crossCurrency = type == EntryType.TRANSFER && toCurrency.code != currency.code
+    val estimatedReceived = if (crossCurrency) fx.convert(AmountKeypad.amount(input).fen, currency, toCurrency, date)?.let(::Money) else null
+    val received = if (!crossCurrency) null else if (receivedText.isBlank()) estimatedReceived else Money.parse(receivedText)
 
     // Start on the account used last time, so logging is one tap shorter.
     LaunchedEffect(accounts, lastAccount) {
@@ -205,6 +220,10 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
         if (AmountKeypad.amount(input) == Money.ZERO) input = keypadText(s.amount)
         focus.clearFocus()
     }
+    // Rupiah and yen have no decimals: drop any typed when switching to such an account.
+    LaunchedEffect(currency) {
+        if (currency.decimals == 0 && '.' in input) input = input.substringBefore('.')
+    }
 
     val draft = EntryDraft(
         type = type,
@@ -214,8 +233,9 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
         toAccountId = toAccountId,
         note = note,
         occurredAt = Instant.DISTANT_PAST, // set at save time
+        received = received,
     )
-    val problem = draft.problem()
+    val problem = draft.problem() ?: if (crossCurrency && received == null) "Enter what arrives in ${toCurrency.code}" else null
 
     fun save() {
         if (saving || problem != null) return
@@ -273,7 +293,7 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
                     Text("${date.pickerLabel(today)}, ${openedAt.hhmm()}", style = FinanceType.label, color = c.text3)
                 }
 
-                val shown = AmountKeypad.display(input)
+                val shown = AmountKeypad.display(input, currency)
                 Text(
                     buildAnnotatedString {
                         append(shown.typed)
@@ -291,6 +311,7 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
                 SuggestionRow(
                     suggestions,
                     categoryById = categories.orEmpty().associateBy { it.id },
+                    currencyOf = { id -> Currencies.of(accountById[id]?.currency ?: Currencies.main.code) },
                     typed = note.isNotBlank(),
                     onPick = ::pick,
                 )
@@ -328,6 +349,24 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
                         Icon(FinanceIcons.ArrowRight, contentDescription = "to", tint = c.text3, modifier = Modifier.size(18.dp))
                         AccountSelector(list, toAccountId, onSelect = { toAccountId = it }, Modifier.weight(1f))
                     }
+                    if (crossCurrency) {
+                        val toName = toAccountId?.let(accountById::get)?.name.orEmpty()
+                        FieldBox(
+                            label = "Arrives in $toName",
+                            value = receivedText,
+                            onValue = { text -> receivedText = text.replace(',', '.').filter { it.isDigit() || it == '.' }.take(16) },
+                            prefix = toCurrency.symbol.trim(),
+                            placeholder = estimatedReceived?.let { Money.editText(it).ifEmpty { "0" } } ?: "0",
+                            textStyle = FinanceType.figure,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                        )
+                        Text(
+                            if (estimatedReceived != null) "Left empty, it uses ${date.pickerLabel(today).lowercase()}'s rate. Type what really arrived to be exact."
+                            else "No exchange rate yet. Type what arrived.",
+                            style = FinanceType.caption,
+                            color = c.text3,
+                        )
+                    }
                     SelectorButton(FinanceIcons.Calendar, date.pickerLabel(today), onClick = { pickingDate = true })
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -346,7 +385,7 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
 
         // While the system keyboard is up (typing a note) it takes the number pad's place.
         if (!WindowInsets.isImeVisible) KeypadPanel(
-            onKey = { key -> focus.clearFocus(); input = AmountKeypad.press(input, key) },
+            onKey = { key -> focus.clearFocus(); input = AmountKeypad.press(input, key, currency) },
             onBackspace = { input = AmountKeypad.backspace(input) },
             onClear = { input = "" },
             message = saveError ?: problem?.takeIf { draft.amount.fen > 0 },
@@ -399,7 +438,7 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
             },
         ) {
             Text(
-                "${editing.amount.format()}${editing.note.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""} will be removed. This can't be undone.",
+                "${editing.amount.format(currency)}${editing.note.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""} will be removed. This can't be undone.",
                 style = FinanceType.body,
                 color = c.text2,
             )
@@ -499,6 +538,7 @@ private fun keypadText(amount: Money): String =
 private fun SuggestionRow(
     suggestions: List<Suggestion>,
     categoryById: Map<Long, CategoryEntity>,
+    currencyOf: (Long) -> Currency,
     typed: Boolean,
     onPick: (Suggestion) -> Unit,
 ) {
@@ -539,7 +579,7 @@ private fun SuggestionRow(
                     }
                     Spacer(Modifier.width(8.dp))
                     Text(s.note, style = FinanceType.label, color = c.text, maxLines = 1)
-                    Text(" · " + s.amount.formatShort(), style = FinanceType.label, color = c.text3, maxLines = 1)
+                    Text(" · " + s.amount.formatShort(currencyOf(s.accountId)), style = FinanceType.label, color = c.text3, maxLines = 1)
                 }
             }
         }
@@ -547,7 +587,7 @@ private fun SuggestionRow(
 }
 
 /** ¥16 for whole yuan, ¥16.50 otherwise. */
-private fun Money.formatShort(): String = if (fen % 100 == 0L) formatWhole() else format()
+private fun Money.formatShort(currency: Currency): String = if (fen % 100 == 0L) formatWhole(currency) else format(currency)
 
 @Composable
 private fun NoteField(note: String, onNote: (String) -> Unit) {

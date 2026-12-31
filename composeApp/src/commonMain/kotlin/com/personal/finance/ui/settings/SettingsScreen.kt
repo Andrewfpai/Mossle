@@ -45,7 +45,13 @@ import com.personal.finance.data.AccountKind
 import com.personal.finance.data.ApiKey
 import com.personal.finance.data.FinanceRepository
 import com.personal.finance.data.SecretStore
+import com.personal.finance.consultant.ClaudeEffort
+import com.personal.finance.consultant.ClaudeModel
+import com.personal.finance.domain.Fx
 import com.personal.finance.domain.Ledger
+import com.personal.finance.money.Currencies
+import com.personal.finance.ui.CurrencyDialog
+import com.personal.finance.ui.CurrencyField
 import com.personal.finance.money.Money
 import com.personal.finance.theme.FinanceType
 import com.personal.finance.theme.LocalFinanceColors
@@ -106,11 +112,13 @@ fun SettingsScreen(repository: FinanceRepository, secrets: SecretStore, consulta
 /** Which dialog is open. Kept as plain values so it survives rotation. */
 private sealed interface Editing {
     data object Budget : Editing
+    data object MainCurrency : Editing
     data object NewAccount : Editing
     data class Account(val id: Long) : Editing
     data object Key : Editing
     data object Memory : Editing
     data object Usage : Editing
+    data object Model : Editing
 }
 
 @Composable
@@ -125,6 +133,8 @@ private fun SettingsHome(repository: FinanceRepository, secrets: SecretStore, co
     val repeating by repository.repeating.collectAsState(emptyList())
     val usage by consultant.usage.collectAsState(emptyList())
     val home by repository.homeCardSettings.collectAsState(null)
+    val claudeModel by repository.claudeModel.collectAsState(ClaudeModel.DEFAULT)
+    val claudeEffort by repository.claudeEffort.collectAsState(ClaudeEffort.DEFAULT)
     val scope = rememberCoroutineScope()
     val tz = remember { TimeZone.currentSystemDefault() }
     val thisMonth = remember { Clock.System.todayIn(tz).let { LocalDate(it.year, it.monthNumber, 1) } }
@@ -140,10 +150,13 @@ private fun SettingsHome(repository: FinanceRepository, secrets: SecretStore, co
 
     var editing by remember { mutableStateOf<Editing?>(null) }
 
+    val fx by remember { repository.fx(tz) }.collectAsState(Fx.single(Currencies.main))
+    val today = remember { Clock.System.todayIn(tz) }
+    // Each balance is in its account's own currency; the total is in the main one.
     val balances = remember(accounts, entries) { accounts.associate { it.id to Ledger.balance(it, entries) } }
     val visible = accounts.filterNot { it.archived }
     val hidden = accounts.filter { it.archived }
-    val total = Money(visible.sumOf { balances[it.id]?.fen ?: 0L })
+    val total = remember(visible, balances, fx) { fx.total(visible.map { it to (balances[it.id] ?: Money.ZERO) }, today) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 40.dp)) {
         Text(
@@ -160,15 +173,20 @@ private fun SettingsHome(repository: FinanceRepository, secrets: SecretStore, co
         }
         GroupCard(Modifier.padding(horizontal = 16.dp)) {
             (visible + hidden).forEachIndexed { i, account ->
+                val currency = Currencies.of(account.currency)
+                val balance = balances[account.id] ?: Money.ZERO
+                // An account in another currency shows what it's worth in the main one: "IDR · about ¥4,312".
+                val worth = if (currency.code == fx.main.code) null else if (balance.fen == 0L) currency.code else
+                    currency.code + (fx.convertNow(balance.fen, currency, fx.main, today)?.let { " · about ${Money(it).formatWhole(fx.main)}" } ?: " · no rate yet")
                 ListRow(
                     icon = accountIcon(account.kind),
                     title = account.name,
-                    subtitle = if (account.archived) "Hidden" else null,
+                    subtitle = listOfNotNull(if (account.archived) "Hidden" else null, worth).joinToString(" · ").ifEmpty { null },
                     dimmed = account.archived,
                     onClick = { editing = Editing.Account(account.id) },
                     showDivider = i > 0,
                 ) {
-                    AmountText(balances[account.id] ?: Money.ZERO, FinanceType.figure, if (account.archived) c.text3 else c.text)
+                    AmountText(balance, FinanceType.figure, if (account.archived) c.text3 else c.text, currency = currency)
                 }
             }
             ListRow(
@@ -178,8 +196,25 @@ private fun SettingsHome(repository: FinanceRepository, secrets: SecretStore, co
                 showDivider = accounts.isNotEmpty(),
             )
         }
+        GroupCard(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)) {
+            ListRow(
+                icon = FinanceIcons.Currency,
+                title = "Main currency",
+                subtitle = "For totals, the budget and reports",
+                onClick = { editing = Editing.MainCurrency },
+                showDivider = false,
+            ) {
+                RowValue(fx.main.code)
+            }
+        }
         Text(
-            "Tap an account to set what it holds right now. Past entries stay as they are.",
+            when {
+                fx.missing.isNotEmpty() ->
+                    "No exchange rate yet for ${fx.missing.joinToString { it.code }}. Connect to the internet to get one; until then those accounts aren't in the total."
+                !fx.isSingleCurrency ->
+                    "Tap an account to set what it holds right now. Other currencies are converted with the European Central Bank's daily rates: each entry at its own day's rate, balances at today's."
+                else -> "Tap an account to set what it holds right now, or to change its currency. Past entries stay as they are."
+            },
             style = FinanceType.caption,
             color = c.text3,
             modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp),
@@ -207,6 +242,15 @@ private fun SettingsHome(repository: FinanceRepository, secrets: SecretStore, co
                 showDivider = false,
             ) {
                 RowValue(if (!keyLoaded) "" else maskedKey ?: "Not set")
+            }
+            ListRow(
+                icon = FinanceIcons.Consultant,
+                title = "Model",
+                subtitle = "Effort: ${claudeEffort.label.lowercase()}",
+                onClick = { editing = Editing.Model },
+                showDivider = true,
+            ) {
+                RowValue(claudeModel.label)
             }
             ListRow(
                 icon = FinanceIcons.Bookmark,
@@ -254,6 +298,21 @@ private fun SettingsHome(repository: FinanceRepository, secrets: SecretStore, co
 
     when (val e = editing) {
         Editing.Budget -> BudgetDialog(repository, budget, startDay, onDone = { editing = null })
+        Editing.MainCurrency -> CurrencyDialog(
+            title = "Main currency",
+            selected = fx.main,
+            note = "Totals, the budget and reports are shown in this. Each account keeps its own currency, and the budget is converted at today's rate.",
+            onPick = { picked ->
+                val from = fx.main
+                editing = null
+                if (picked.code != from.code) scope.launch {
+                    // A ¥3,000 budget becomes about Rp8,300,000, rounded to whole units, not Rp3,000.
+                    budget?.let { b -> fx.convertNow(b.fen, from, picked, today)?.let { repository.setMonthlyBudget(Money((it + 50) / 100 * 100)) } }
+                    repository.setMainCurrency(picked)
+                }
+            },
+            onDismiss = { editing = null },
+        )
         Editing.NewAccount -> AccountDialog(repository, account = null, balance = Money.ZERO, allAccounts = accounts, onDone = { editing = null })
         is Editing.Account -> accounts.firstOrNull { it.id == e.id }?.let { account ->
             AccountDialog(repository, account, balances[account.id] ?: Money.ZERO, accounts, onDone = { editing = null })
@@ -271,6 +330,15 @@ private fun SettingsHome(repository: FinanceRepository, secrets: SecretStore, co
             onDone = { editing = null },
         )
         Editing.Usage -> UsageDialog(usage, thisMonth, tz, onDone = { editing = null })
+        Editing.Model -> ModelDialog(
+            model = claudeModel,
+            effort = claudeEffort,
+            onSave = { m, e ->
+                editing = null
+                scope.launch { repository.setClaudeModel(m); repository.setClaudeEffort(e) }
+            },
+            onDismiss = { editing = null },
+        )
         null -> Unit
     }
 }
@@ -323,7 +391,7 @@ private fun BudgetDialog(repository: FinanceRepository, budget: Money?, startDay
     val day = dayText.toIntOrNull()
     val problem = when {
         amountText.isNotBlank() && amount == null -> "Enter the budget as a number, like 3000"
-        amount != null && amount.fen <= 0 -> "The budget has to be more than ¥0"
+        amount != null && amount.fen <= 0 -> "The budget has to be more than 0"
         day == null || day !in 1..31 -> "The start day is a day of the month, 1 to 31"
         else -> null
     }
@@ -359,7 +427,7 @@ private fun BudgetDialog(repository: FinanceRepository, budget: Money?, startDay
             label = "How much you plan to spend each month",
             value = amountText,
             onValue = { amountText = it.replace(',', '.').filter { ch -> ch.isDigit() || ch == '.' }.take(12) },
-            prefix = "¥",
+            prefix = Currencies.main.symbol.trim(),
             placeholder = "3000",
             textStyle = FinanceType.figure,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
@@ -401,7 +469,10 @@ private fun AccountDialog(
     var name by rememberSaveable { mutableStateOf(account?.name.orEmpty()) }
     var kind by rememberSaveable { mutableStateOf(account?.kind ?: AccountKind.OTHER) }
     var balanceText by rememberSaveable { mutableStateOf(Money.editText(balance)) }
+    var currencyCode by rememberSaveable { mutableStateOf(account?.currency ?: Currencies.main.code) }
+    var pickingCurrency by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val currency = Currencies.of(currencyCode)
 
     val parsed = if (balanceText.isBlank()) Money.ZERO else Money.parseSigned(balanceText)
     val duplicate = allAccounts.any { it.id != account?.id && it.name.trim().equals(name.trim(), ignoreCase = true) }
@@ -437,7 +508,7 @@ private fun AccountDialog(
             else -> "Hide"
         },
         onSecondary = { if (account != null) run { repository.setAccountHidden(account.id, !account.archived) } },
-        onPrimary = { run { repository.saveAccount(account?.id, name, kind, parsed!!) } },
+        onPrimary = { run { repository.saveAccount(account?.id, name, kind, parsed!!, currency) } },
     ) {
         FieldBox(
             label = "Name",
@@ -452,11 +523,12 @@ private fun AccountDialog(
             onSelect = { kind = it },
             labels = accountKinds.toMap(),
         )
+        CurrencyField("Currency", currency, onClick = { pickingCurrency = true })
         FieldBox(
             label = "Balance right now",
             value = balanceText,
-            onValue = { text -> balanceText = text.replace(',', '.').filter { it.isDigit() || it == '.' || it == '-' || it == '−' }.take(13) },
-            prefix = "¥",
+            onValue = { text -> balanceText = text.replace(',', '.').filter { it.isDigit() || it == '.' || it == '-' || it == '−' }.take(16) },
+            prefix = currency.symbol.trim(),
             placeholder = "0.00",
             textStyle = FinanceType.figure,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
@@ -466,10 +538,19 @@ private fun AccountDialog(
                 "What's in it today, as WeChat, Alipay or your bank shows it. Start with a minus if you owe money on it."
             } else {
                 "Change this to match what WeChat, Alipay or your bank shows. Entries you've logged stay the same. " +
-                    "Hidden accounts leave the Add screen but keep their entries."
+                    "Hidden accounts leave the Add screen but keep their entries." +
+                    if (currencyCode != account.currency) " Changing the currency doesn't convert entries already logged in it." else ""
             },
             style = FinanceType.caption,
             color = c.text3,
+        )
+    }
+    if (pickingCurrency) {
+        CurrencyDialog(
+            title = "Account currency",
+            selected = currency,
+            onPick = { currencyCode = it.code; pickingCurrency = false },
+            onDismiss = { pickingCurrency = false },
         )
     }
 }

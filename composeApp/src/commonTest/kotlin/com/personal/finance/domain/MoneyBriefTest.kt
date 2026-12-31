@@ -58,7 +58,7 @@ class MoneyBriefTest {
         assertTrue("- Wed 23 Dec 01:10 | expense ¥16.50 | Transport | WeChat Pay | note: \"Didi home\"" in text, text)
         assertTrue("transfer ¥100.00 | WeChat Pay → Bank card" in text)
         // Balance: 500 + 800 - 16.50 - 20 - 100 = 1,163.50
-        assertTrue("- WeChat Pay (WeChat Pay): ¥1,163.50" in text, text)
+        assertTrue("- WeChat Pay (WeChat Pay, CNY): ¥1,163.50" in text, text)
     }
 
     @Test

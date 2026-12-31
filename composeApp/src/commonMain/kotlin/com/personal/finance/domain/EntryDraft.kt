@@ -13,6 +13,8 @@ data class EntryDraft(
     val toAccountId: Long?,
     val note: String,
     val occurredAt: Instant,
+    /** A transfer between currencies: what arrives in the other account, in its currency. */
+    val received: Money? = null,
 ) {
     /** Why this can't be saved yet, in words for the user, or null if it's fine. */
     fun problem(): String? = when {
@@ -21,6 +23,7 @@ data class EntryDraft(
         type == EntryType.TRANSFER && toAccountId == null -> "Pick where the money goes"
         type == EntryType.TRANSFER && toAccountId == accountId -> "Pick two different accounts"
         type != EntryType.TRANSFER && categoryId == null -> "Pick a category"
+        type == EntryType.TRANSFER && received != null && received.fen <= 0 -> "Enter what arrives"
         else -> null
     }
 }

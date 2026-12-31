@@ -10,6 +10,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import com.personal.finance.data.FinanceRepository
+import com.personal.finance.data.RateSync
 import com.personal.finance.data.KeystoreSecretStore
 import com.personal.finance.data.SecretStore
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +50,9 @@ class FinanceApplication : Application() {
             }
         }
     }
+
+    /** Daily exchange rates, for accounts in other currencies. */
+    val rates: RateSync by lazy { RateSync(http, repository) }
 
     val consultant: Consultant by lazy { Consultant(repository, secrets, ClaudeApi(http)) }
 

@@ -61,7 +61,9 @@ import com.personal.finance.data.FinanceRepository
 import com.personal.finance.domain.BudgetPeriod
 import com.personal.finance.domain.CategoryLine
 import com.personal.finance.domain.Report
+import com.personal.finance.domain.Fx
 import com.personal.finance.domain.Reports
+import com.personal.finance.money.Currencies
 import com.personal.finance.money.Money
 import com.personal.finance.theme.FinanceType
 import com.personal.finance.theme.LocalFinanceColors
@@ -100,6 +102,7 @@ fun ReportsScreen(repository: FinanceRepository) {
     val startDay by repository.monthStartDay.collectAsState(1)
     val budget by repository.monthlyBudget.collectAsState(null)
     val entries by repository.allEntries.collectAsState(null)
+    val fx by remember { repository.fx(tz) }.collectAsState(Fx.single(Currencies.main))
     val categories by repository.allCategories.collectAsState(emptyList())
     val categoryById = remember(categories) { categories.associateBy { it.id } }
 
@@ -117,7 +120,8 @@ fun ReportsScreen(repository: FinanceRepository) {
     val currentYear = current.lastDay.year
     val year = currentYear - yearsBack
 
-    val list = entries.orEmpty()
+    // Every report is in the main currency, each entry at the rate of its own day.
+    val list = remember(entries, fx) { fx.inMain(entries.orEmpty()) }
     val report = remember(list, yearView, period, year, budget, startDay, today) {
         if (yearView) Reports.year(list, year, startDay, budget, today, tz)
         else Reports.month(list, period, startDay, budget, tz)
@@ -260,8 +264,13 @@ private fun TotalCard(
                     Text(title, style = FinanceType.label, color = c.text2)
                     Text(
                         buildAnnotatedString {
-                            append("¥${report.spent.yuanPart}")
-                            withStyle(SpanStyle(fontSize = 0.6.em, color = c.text2)) { append(".${report.spent.fenPart}") }
+                            val main = Currencies.main
+                            if (main.decimals == 0) {
+                                append("${main.symbol}${report.spent.roundedPart}")
+                            } else {
+                                append("${main.symbol}${report.spent.yuanPart}")
+                                withStyle(SpanStyle(fontSize = 0.6.em, color = c.text2)) { append(".${report.spent.fenPart}") }
+                            }
                         },
                         style = FinanceType.figure.copy(fontSize = 32.sp, lineHeight = 37.sp, fontWeight = FontWeight.Normal),
                         color = c.text,

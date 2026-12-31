@@ -18,6 +18,10 @@ interface EntryDao {
     @Query("SELECT * FROM entry ORDER BY occurredAt DESC, id DESC")
     fun observeAll(): Flow<List<EntryEntity>>
 
+    /** When the oldest entry happened, or null if there are none. */
+    @Query("SELECT MIN(occurredAt) FROM entry")
+    suspend fun earliestOccurredAt(): Long?
+
     @Query("SELECT * FROM entry WHERE id = :id")
     suspend fun get(id: Long): EntryEntity?
 
@@ -48,6 +52,9 @@ interface AccountDao {
 
     @Query("SELECT * FROM account WHERE archived = 0")
     suspend fun visible(): List<AccountEntity>
+
+    @Query("SELECT * FROM account")
+    suspend fun all(): List<AccountEntity>
 
     @Query("SELECT COALESCE(MAX(sortOrder), -1) + 1 FROM account")
     suspend fun nextSortOrder(): Int
@@ -114,6 +121,9 @@ interface CategoryDao {
 interface SettingDao {
     @Query("SELECT value FROM setting WHERE `key` = :key")
     fun observe(key: String): Flow<String?>
+
+    @Query("SELECT value FROM setting WHERE `key` = :key")
+    suspend fun get(key: String): String?
 
     @Upsert
     suspend fun put(setting: SettingEntity)
@@ -296,3 +306,18 @@ interface BackupDao {
     @Insert suspend fun insertUsage(list: List<ApiUsageEntity>)
     @Insert suspend fun insertRepeating(list: List<RepeatingEntity>)
 }
+
+@Dao
+interface RateDao {
+    @Query("SELECT * FROM fx_rate ORDER BY currency, day")
+    fun observeAll(): Flow<List<FxRateEntity>>
+
+    /** The first and last day stored for one currency, or nulls if none. */
+    @Query("SELECT MIN(day) AS firstDay, MAX(day) AS lastDay FROM fx_rate WHERE currency = :currency")
+    suspend fun coverage(currency: String): RateCoverage
+
+    @Upsert
+    suspend fun putAll(rates: List<FxRateEntity>)
+}
+
+data class RateCoverage(val firstDay: Int?, val lastDay: Int?)

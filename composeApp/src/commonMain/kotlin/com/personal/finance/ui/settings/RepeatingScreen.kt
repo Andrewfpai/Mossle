@@ -1,5 +1,8 @@
 package com.personal.finance.ui.settings
 
+import com.personal.finance.money.Currencies
+import kotlinx.coroutines.flow.map
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +59,7 @@ internal fun RepeatingScreen(repository: FinanceRepository, onBack: () -> Unit) 
     val scope = rememberCoroutineScope()
     val rules by repository.repeating.collectAsState(null)
     val categories by repository.allCategories.collectAsState(emptyList())
+    val accountCurrency by remember { repository.allAccounts.map { all -> all.associate { it.id to Currencies.of(it.currency) } } }.collectAsState(emptyMap())
     val today = remember { Clock.System.todayIn(TimeZone.currentSystemDefault()) }
     var stopping by remember { mutableStateOf<RepeatingEntity?>(null) }
     val byId = categories.associateBy { it.id }
@@ -105,7 +109,7 @@ internal fun RepeatingScreen(repository: FinanceRepository, onBack: () -> Unit) 
                         onClick = { stopping = rule },
                         showDivider = i > 0,
                     ) {
-                        RowValue((if (rule.type == EntryType.INCOME) "+" else "") + rule.amount.format())
+                        RowValue((if (rule.type == EntryType.INCOME) "+" else "") + rule.amount.format(accountCurrency[rule.accountId] ?: Currencies.main))
                     }
                 }
             }
@@ -130,7 +134,7 @@ internal fun RepeatingScreen(repository: FinanceRepository, onBack: () -> Unit) 
             },
         ) {
             Text(
-                "${name(rule)}, ${rule.amount.format()} ${RepeatSchedule.label(rule.repeat).lowercase()}, won't be logged any more. " +
+                "${name(rule)}, ${rule.amount.format(accountCurrency[rule.accountId] ?: Currencies.main)} ${RepeatSchedule.label(rule.repeat).lowercase()}, won't be logged any more. " +
                     "The entries it already made stay.",
                 style = FinanceType.body,
                 color = c.text2,

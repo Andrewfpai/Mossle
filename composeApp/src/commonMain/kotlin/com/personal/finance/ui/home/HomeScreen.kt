@@ -96,7 +96,7 @@ fun HomeScreen(repository: FinanceRepository, backup: BackupManager, onOpenEntry
     val tz = data.timeZone
 
     val list = data.monthEntries.orEmpty()
-    val days = remember(list) { Ledger.groupByDay(list, tz) }
+    val days = remember(list, data.fx) { Ledger.groupByDay(list, tz, data.fx::toMain) }
     val pages = remember(period) { period.tenDayPages() }
     val categoryById = remember(data.categories) { data.categories.associateBy { it.id } }
     val accountById = remember(data.accounts) { data.accounts.associateBy { it.id } }

@@ -3,7 +3,8 @@ package com.personal.finance.money
 import kotlin.jvm.JvmInline
 
 /**
- * An amount of RMB, stored as whole fen (¥1 = 100 fen).
+ * An amount of money, stored as whole hundredths: fen for yuan (¥1 = 100 fen), cents for dollars.
+ * Which currency it is in comes from its account; see [Currency].
  *
  * Whole numbers add up exactly; decimals don't (in floating point, 0.1 + 0.2 = 0.30000000000000004).
  * So every amount in the app is a Money, and Double/Float are never used for money.
@@ -26,11 +27,26 @@ value class Money(val fen: Long) : Comparable<Money> {
     /** The fen, always two digits: "00", "50". */
     val fenPart: String get() = (absFen % 100).toString().padStart(2, '0')
 
-    /** "¥2,420.00", or "−¥16.00" for a negative amount. */
-    fun format(): String = (if (isNegative) "−" else "") + "¥" + yuanPart + "." + fenPart
+    /** Whole units, rounded to the nearest: for currencies without small coins (Rp16,500). */
+    val roundedPart: String get() = groupThousands((absFen + 50) / 100)
 
-    /** Whole yuan only, rounded toward zero: "¥580", "−¥40". For summaries where fen are noise. */
-    fun formatWhole(): String = (if (fen <= -100) "−" else "") + "¥" + yuanPart
+    /** In the main currency: "¥2,420.00", or "−¥16.00" for a negative amount. */
+    fun format(): String = format(Currencies.main)
+
+    /** "$2,420.00", "Rp150,000" (no decimals for rupiah, yen and won). */
+    fun format(currency: Currency): String =
+        if (currency.decimals == 0) {
+            (if (absFen >= 50 && isNegative) "−" else "") + currency.symbol + roundedPart
+        } else {
+            (if (isNegative) "−" else "") + currency.symbol + yuanPart + "." + fenPart
+        }
+
+    /** Whole units only, rounded toward zero: "¥580", "−¥40". For summaries where fen are noise. */
+    fun formatWhole(): String = formatWhole(Currencies.main)
+
+    fun formatWhole(currency: Currency): String =
+        if (currency.decimals == 0) format(currency) // already whole: round the same way everywhere
+        else (if (fen <= -100) "−" else "") + currency.symbol + yuanPart
 
     override fun toString(): String = format()
 

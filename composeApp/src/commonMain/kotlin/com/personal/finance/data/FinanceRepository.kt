@@ -2,12 +2,19 @@ package com.personal.finance.data
 
 import androidx.room.immediateTransaction
 import androidx.room.useWriterConnection
+import com.personal.finance.consultant.ClaudeEffort
+import com.personal.finance.consultant.ClaudeModel
 import com.personal.finance.domain.EntryDraft
+import com.personal.finance.domain.Fx
 import com.personal.finance.domain.Ledger
+import com.personal.finance.domain.RateBook
+import com.personal.finance.money.Currencies
+import com.personal.finance.money.Currency
 import com.personal.finance.domain.RepeatSchedule
 import com.personal.finance.money.Money
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
@@ -45,6 +52,37 @@ class FinanceRepository(
     /** Day of the month the budget month starts on (1–31). */
     val monthStartDay: Flow<Int> =
         settingDao.observe(KEY_MONTH_START_DAY).map { value -> value?.toIntOrNull()?.takeIf { it in 1..31 } ?: 1 }
+
+    /** Totals, the budget and reports are in this currency. */
+    val mainCurrency: Flow<Currency> = settingDao.observe(KEY_MAIN_CURRENCY).map { Currencies.of(it ?: Currencies.CNY.code) }
+
+    suspend fun mainCurrencyCode(): String = settingDao.get(KEY_MAIN_CURRENCY) ?: Currencies.CNY.code
+
+    suspend fun setMainCurrency(currency: Currency) = settingDao.put(SettingEntity(KEY_MAIN_CURRENCY, currency.code))
+
+    /** Converts amounts into the main currency, with every downloaded rate. */
+    fun fx(tz: TimeZone): Flow<Fx> = combine(mainCurrency, allAccounts, db.rateDao().observeAll()) { main, accounts, rates ->
+        Fx(main, accounts.associate { it.id to Currencies.of(it.currency) }, RateBook(rates)) { e ->
+            Instant.fromEpochMilliseconds(e.occurredAt).toLocalDateTime(tz).date
+        }
+    }
+
+    /** Every currency in use (accounts and the main one), to know when new rates are needed. */
+    val currencyCodes: Flow<Set<String>> =
+        combine(mainCurrency, allAccounts) { main, accounts -> accounts.map { it.currency }.toSet() + main.code }.distinctUntilChanged()
+
+    internal suspend fun setting(key: String): String? = settingDao.get(key)
+
+    internal suspend fun putSetting(key: String, value: String) = settingDao.put(SettingEntity(key, value))
+
+    /** Which Claude model the Consultant uses, and how much it thinks. Chosen in Settings. */
+    val claudeModel: Flow<ClaudeModel> = settingDao.observe(KEY_CLAUDE_MODEL).map(ClaudeModel::fromId)
+
+    val claudeEffort: Flow<ClaudeEffort> = settingDao.observe(KEY_CLAUDE_EFFORT).map(ClaudeEffort::fromKey)
+
+    suspend fun setClaudeModel(model: ClaudeModel) = settingDao.put(SettingEntity(KEY_CLAUDE_MODEL, model.id))
+
+    suspend fun setClaudeEffort(effort: ClaudeEffort) = settingDao.put(SettingEntity(KEY_CLAUDE_EFFORT, effort.key))
 
     /** The account used last, so the Add screen can pick it again. */
     val lastAccountId: Flow<Long?> =
@@ -95,6 +133,7 @@ class FinanceRepository(
                 occurredAt = draft.occurredAt.toEpochMilliseconds(),
                 createdAt = now,
                 updatedAt = now,
+                toAmountFen = if (isTransfer) draft.received?.fen else null,
             ),
         )
         settingDao.put(SettingEntity(KEY_LAST_ACCOUNT_ID, draft.accountId.toString()))
@@ -122,6 +161,7 @@ class FinanceRepository(
                 nextDate = RepeatSchedule.nextAfter(at.date, repeat, at.date).toString(),
                 minuteOfDay = at.hour * 60 + at.minute,
                 createdAt = clock.now().toEpochMilliseconds(),
+                toAmountFen = if (isTransfer) draft.received?.fen else null,
             ),
         )
         logDueRepeating(tz)
@@ -154,6 +194,7 @@ class FinanceRepository(
                                 occurredAt = LocalDateTime(day, time).toInstant(tz).toEpochMilliseconds(),
                                 createdAt = now,
                                 updatedAt = now,
+                                toAmountFen = rule.toAmountFen,
                             ),
                         )
                     }
@@ -187,6 +228,7 @@ class FinanceRepository(
                 note = draft.note.trim(),
                 occurredAt = draft.occurredAt.toEpochMilliseconds(),
                 updatedAt = clock.now().toEpochMilliseconds(),
+                toAmountFen = if (isTransfer) draft.received?.fen else null,
             ),
         )
     }
@@ -209,18 +251,18 @@ class FinanceRepository(
      * Adds an account ([id] null) or edits one. [currentBalance] is what the account holds right now;
      * the opening balance is worked out from it so the entries already logged stay untouched.
      */
-    suspend fun saveAccount(id: Long?, name: String, kind: AccountKind, currentBalance: Money) {
+    suspend fun saveAccount(id: Long?, name: String, kind: AccountKind, currentBalance: Money, currency: Currency = Currencies.CNY) {
         val cleanName = name.trim()
         require(cleanName.isNotEmpty()) { "Give the account a name" }
         db.useWriterConnection { transactor -> transactor.immediateTransaction {
             if (id == null) {
                 accountDao.insert(
-                    AccountEntity(name = cleanName, kind = kind, openingBalanceFen = currentBalance.fen, sortOrder = accountDao.nextSortOrder()),
+                    AccountEntity(name = cleanName, kind = kind, openingBalanceFen = currentBalance.fen, sortOrder = accountDao.nextSortOrder(), currency = currency.code),
                 )
             } else {
                 val account = requireNotNull(accountDao.get(id)) { "Account not found" }
                 val opening = Ledger.openingBalanceFor(id, entryDao.allForAccount(id), currentBalance)
-                accountDao.update(account.copy(name = cleanName, kind = kind, openingBalanceFen = opening))
+                accountDao.update(account.copy(name = cleanName, kind = kind, openingBalanceFen = opening, currency = currency.code))
             }
         } }
     }
@@ -316,6 +358,9 @@ class FinanceRepository(
         const val KEY_BUDGET_FEN = "budget_fen"
         const val KEY_MONTH_START_DAY = "month_start_day"
         const val KEY_LAST_ACCOUNT_ID = "last_account_id"
+        const val KEY_MAIN_CURRENCY = "main_currency"
+        const val KEY_CLAUDE_MODEL = "claude_model"
+        const val KEY_CLAUDE_EFFORT = "claude_effort"
         const val KEY_HOME_TOP = "home_top"
         const val KEY_HOME_BOTTOM = "home_bottom"
         const val KEY_HOME_PACE_BAR = "home_pace_bar"

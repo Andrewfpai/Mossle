@@ -46,7 +46,9 @@ import com.personal.finance.data.FinanceRepository
 import com.personal.finance.domain.BudgetPeriod
 import com.personal.finance.domain.EntryFilter
 import com.personal.finance.domain.EntrySearch
+import com.personal.finance.domain.Fx
 import com.personal.finance.domain.Ledger
+import com.personal.finance.money.Currencies
 import com.personal.finance.domain.Reports
 import com.personal.finance.domain.localDateTime
 import com.personal.finance.theme.FinanceType
@@ -81,6 +83,7 @@ fun HistoryScreen(repository: FinanceRepository, onOpenEntry: (Long) -> Unit, on
     val categories by repository.allCategories.collectAsState(emptyList())
     val accounts by repository.allAccounts.collectAsState(emptyList())
     val startDay by repository.monthStartDay.collectAsState(1)
+    val fx by remember { repository.fx(tz) }.collectAsState(Fx.single(Currencies.main))
     val categoryById = remember(categories) { categories.associateBy { it.id } }
     val accountById = remember(accounts) { accounts.associateBy { it.id } }
 
@@ -103,8 +106,8 @@ fun HistoryScreen(repository: FinanceRepository, onOpenEntry: (Long) -> Unit, on
             EntrySearch.filter(list, filter, categoryById, accountById)
         }
     }
-    val totals = remember(shown) { EntrySearch.totals(shown) }
-    val days = remember(shown) { Ledger.groupByDay(shown, tz) }
+    val totals = remember(shown, fx) { EntrySearch.totals(fx.inMain(shown)) }
+    val days = remember(shown, fx) { Ledger.groupByDay(shown, tz, fx::toMain) }
     // A new search or month starts at the top (the list would otherwise hold on to the old first row).
     val listState = rememberLazyListState()
     LaunchedEffect(filter, period) { listState.scrollToItem(0) }

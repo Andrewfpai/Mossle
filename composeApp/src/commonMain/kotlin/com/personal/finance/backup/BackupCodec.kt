@@ -91,6 +91,7 @@ object BackupCodec {
                     AccountEntity(
                         id = o.long("id"), name = o.str("name"), kind = AccountKind.valueOf(o.str("kind")),
                         openingBalanceFen = o.long("openingBalanceFen"), sortOrder = o.long("sortOrder").toInt(), archived = o.bool("archived"),
+                        currency = o.strOrNull("currency") ?: "CNY", // backups from before currencies were all yuan
                     )
                 },
                 categories = root.list("categories").map { o ->
@@ -105,6 +106,7 @@ object BackupCodec {
                         id = o.long("id"), type = EntryType.valueOf(o.str("type")), amountFen = o.long("amountFen"),
                         categoryId = o.longOrNull("categoryId"), accountId = o.long("accountId"), toAccountId = o.longOrNull("toAccountId"),
                         note = o.str("note"), occurredAt = o.long("occurredAt"), createdAt = o.long("createdAt"), updatedAt = o.long("updatedAt"),
+                        toAmountFen = o.longOrNull("toAmountFen"),
                     )
                 },
                 settings = root.list("settings").map { o -> SettingEntity(o.str("key"), o.str("value")) },
@@ -132,6 +134,7 @@ object BackupCodec {
                         categoryId = o.longOrNull("categoryId"), accountId = o.long("accountId"), toAccountId = o.longOrNull("toAccountId"),
                         note = o.str("note"), repeat = Repeat.valueOf(o.str("repeat")), startDate = o.str("startDate"),
                         nextDate = o.str("nextDate"), minuteOfDay = o.long("minuteOfDay").toInt(), createdAt = o.long("createdAt"),
+                        toAmountFen = o.longOrNull("toAmountFen"),
                     )
                 },
                 exportedAt = root.long("exportedAt"),
@@ -170,6 +173,7 @@ object BackupCodec {
         put("accounts", array(d.accounts) {
             put("id", it.id); put("name", it.name); put("kind", it.kind.name)
             put("openingBalanceFen", it.openingBalanceFen); put("sortOrder", it.sortOrder); put("archived", it.archived)
+            put("currency", it.currency)
         })
         put("categories", array(d.categories) {
             put("id", it.id); put("name", it.name); put("iconKey", it.iconKey); put("kind", it.kind.name)
@@ -179,6 +183,7 @@ object BackupCodec {
             put("id", it.id); put("type", it.type.name); put("amountFen", it.amountFen); put("categoryId", it.categoryId)
             put("accountId", it.accountId); put("toAccountId", it.toAccountId); put("note", it.note)
             put("occurredAt", it.occurredAt); put("createdAt", it.createdAt); put("updatedAt", it.updatedAt)
+            put("toAmountFen", it.toAmountFen)
         })
         put("settings", array(d.settings) { put("key", it.key); put("value", it.value) })
         put("messages", array(d.messages) {
@@ -199,6 +204,7 @@ object BackupCodec {
             put("id", it.id); put("type", it.type.name); put("amountFen", it.amountFen); put("categoryId", it.categoryId)
             put("accountId", it.accountId); put("toAccountId", it.toAccountId); put("note", it.note); put("repeat", it.repeat.name)
             put("startDate", it.startDate); put("nextDate", it.nextDate); put("minuteOfDay", it.minuteOfDay); put("createdAt", it.createdAt)
+            put("toAmountFen", it.toAmountFen)
         })
     }
 
@@ -210,7 +216,7 @@ object BackupCodec {
         val cat = categories.associateBy { it.id }
         val acc = accounts.associateBy { it.id }
         val sb = StringBuilder("\uFEFF")
-        sb.append("Date,Time,Type,Amount,Category,Account,To account,Note\r\n")
+        sb.append("Date,Time,Type,Amount,Currency,Category,Account,To account,Note\r\n")
         entries.sortedByDescending { it.occurredAt }.forEach { e ->
             val at = e.localDateTime(tz)
             val amount = Money(e.amountFen).let { (if (e.type == EntryType.EXPENSE) "-" else "") + Money.editText(it) }
@@ -219,6 +225,7 @@ object BackupCodec {
                 at.time.hhmm(),
                 e.type.name.lowercase().replaceFirstChar { it.uppercase() },
                 amount,
+                acc[e.accountId]?.currency ?: "CNY",
                 e.categoryId?.let { CategoryTree.label(it, cat) }.orEmpty(),
                 acc[e.accountId]?.name.orEmpty(),
                 e.toAccountId?.let { acc[it]?.name }.orEmpty(),

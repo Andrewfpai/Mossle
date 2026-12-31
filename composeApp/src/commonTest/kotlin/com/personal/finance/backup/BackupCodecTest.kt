@@ -59,8 +59,8 @@ class BackupCodecTest {
     fun csvQuotesAndSignsAmounts() {
         val csv = BackupCodec.csv(data.entries, data.categories, data.accounts, TimeZone.of("Asia/Shanghai"))
         val lines = csv.removePrefix("\uFEFF").trim().split("\r\n")
-        assertEquals("Date,Time,Type,Amount,Category,Account,To account,Note", lines[0])
-        assertTrue(lines[1].startsWith("2025-12-25,") && lines[1].endsWith("100.00,,WeChat Pay,Cash,奶茶"), lines[1])
-        assertTrue(lines[2].endsWith("Expense,-16.00,Jajan,WeChat Pay,,\"Milk tea, large \"\"less ice\"\"\""), lines[2])
+        assertEquals("Date,Time,Type,Amount,Currency,Category,Account,To account,Note", lines[0])
+        assertTrue(lines[1].startsWith("2025-12-25,") && lines[1].endsWith("100.00,CNY,,WeChat Pay,Cash,奶茶"), lines[1])
+        assertTrue(lines[2].endsWith("Expense,-16.00,CNY,Jajan,WeChat Pay,,\"Milk tea, large \"\"less ice\"\"\""), lines[2])
     }
 }

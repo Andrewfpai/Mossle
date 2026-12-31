@@ -38,19 +38,22 @@ object Ledger {
                 EntryType.INCOME -> if (e.accountId == accountId) fen += e.amountFen
                 EntryType.TRANSFER -> {
                     if (e.accountId == accountId) fen -= e.amountFen
-                    if (e.toAccountId == accountId) fen += e.amountFen
+                    if (e.toAccountId == accountId) fen += e.receivedFen
                 }
             }
         }
         return fen
     }
 
-    /** Groups entries by local day, newest day first, keeping each day's entries newest first. */
-    fun groupByDay(entries: List<EntryEntity>, timeZone: TimeZone): List<DayGroup> =
+    /**
+     * Groups entries by local day, newest day first, keeping each day's entries newest first.
+     * [inMain] gives an entry's amount in the main currency, for the day's total.
+     */
+    fun groupByDay(entries: List<EntryEntity>, timeZone: TimeZone, inMain: (EntryEntity) -> Long = { it.amountFen }): List<DayGroup> =
         entries
             .sortedWith(compareByDescending<EntryEntity> { it.occurredAt }.thenByDescending { it.id })
             .groupBy { it.localDateTime(timeZone).date }
-            .map { (date, dayEntries) -> DayGroup(date, dayEntries, spent(dayEntries)) }
+            .map { (date, dayEntries) -> DayGroup(date, dayEntries, Money(dayEntries.filter { it.type == EntryType.EXPENSE }.sumOf(inMain))) }
 
     fun spentPerWeek(entries: List<EntryEntity>, weeks: List<Week>, timeZone: TimeZone): List<Money> {
         val byDate = entries.filter { it.type == EntryType.EXPENSE }.groupBy { it.localDateTime(timeZone).date }

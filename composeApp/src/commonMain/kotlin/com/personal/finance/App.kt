@@ -25,6 +25,9 @@ import androidx.compose.ui.Modifier
 import com.personal.finance.consultant.Consultant
 import com.personal.finance.backup.BackupManager
 import com.personal.finance.data.FinanceRepository
+import com.personal.finance.data.RateSync
+import com.personal.finance.money.Currencies
+import kotlinx.coroutines.flow.collectLatest
 import com.personal.finance.data.SecretStore
 import com.personal.finance.theme.FinanceTheme
 import com.personal.finance.theme.LocalFinanceColors
@@ -36,7 +39,7 @@ import com.personal.finance.ui.add.AddScreen
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-fun App(repository: FinanceRepository, secrets: SecretStore, consultant: Consultant, backup: BackupManager) {
+fun App(repository: FinanceRepository, secrets: SecretStore, consultant: Consultant, backup: BackupManager, rates: RateSync) {
     LaunchedEffect(Unit) {
         repository.ensureSeeded()
         // Repeating entries are logged on their day, whenever the app is open (or next opened).
@@ -44,6 +47,20 @@ fun App(repository: FinanceRepository, secrets: SecretStore, consultant: Consult
         while (true) {
             runCatching { repository.logDueRepeating(tz) }
             delay(15 * 60_000L)
+        }
+    }
+    LaunchedEffect(Unit) {
+        // Amounts everywhere show the main currency's symbol.
+        repository.mainCurrency.collect { Currencies.main = it }
+    }
+    LaunchedEffect(Unit) {
+        // Exchange rates: straight away when a currency is added or the main one changes, else every few hours.
+        val tz = TimeZone.currentSystemDefault()
+        repository.currencyCodes.collectLatest {
+            while (true) {
+                val ok = rates.syncIfNeeded(tz)
+                delay(if (ok) 15 * 60_000L else 60_000L)
+            }
         }
     }
 

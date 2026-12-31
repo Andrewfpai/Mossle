@@ -70,8 +70,13 @@ enum class Problem(val explanation: String) {
  */
 class ClaudeApi(private val http: HttpClient) {
 
-    suspend fun ask(apiKey: String, turns: List<Turn>): ClaudeResult {
-        val body = buildRequestBody(turns).toString()
+    suspend fun ask(
+        apiKey: String,
+        turns: List<Turn>,
+        model: ClaudeModel = ClaudeModel.DEFAULT,
+        effort: ClaudeEffort = ClaudeEffort.DEFAULT,
+    ): ClaudeResult {
+        val body = buildRequestBody(turns, model, effort).toString()
         var attempt = 0
         var schemaRetried = false
         val usage = mutableListOf<TokenUsage>()
@@ -152,7 +157,7 @@ class ClaudeApi(private val http: HttpClient) {
         val u = json["usage"]?.jsonObject ?: return null
         fun n(key: String) = u[key]?.jsonPrimitive?.longOrNull ?: 0L
         TokenUsage(
-            model = json["model"]?.jsonPrimitive?.content ?: MODEL,
+            model = json["model"]?.jsonPrimitive?.content ?: ClaudeModel.DEFAULT.id,
             inputTokens = n("input_tokens"),
             outputTokens = n("output_tokens"),
             cacheReadTokens = n("cache_read_input_tokens"),
@@ -163,7 +168,6 @@ class ClaudeApi(private val http: HttpClient) {
     companion object {
         const val URL = "https://api.anthropic.com/v1/messages"
         const val API_VERSION = "2026-10-21"
-        const val MODEL = "claude-opus-5-6"
         const val FALLBACK_BETA = "server-side-fallback-2026-07-01"
         const val MAX_TOKENS = 16000
         const val MAX_ATTEMPTS = 3
@@ -171,8 +175,12 @@ class ClaudeApi(private val http: HttpClient) {
 }
 
 /** The JSON body for one Messages API call. */
-internal fun buildRequestBody(turns: List<Turn>): JsonObject = buildJsonObject {
-    put("model", ClaudeApi.MODEL)
+internal fun buildRequestBody(
+    turns: List<Turn>,
+    model: ClaudeModel = ClaudeModel.DEFAULT,
+    effort: ClaudeEffort = ClaudeEffort.DEFAULT,
+): JsonObject = buildJsonObject {
+    put("model", model.id)
     put("max_tokens", ClaudeApi.MAX_TOKENS)
     put("system", buildJsonArray {
         add(buildJsonObject {
@@ -182,14 +190,15 @@ internal fun buildRequestBody(turns: List<Turn>): JsonObject = buildJsonObject {
     })
     put("messages", buildJsonArray { turns.forEach { add(it.toMessage()) } })
     putJsonObject("output_config") {
-        // Opus 5.6 defaults to medium; set it so the choice is visible.
-        put("effort", "medium")
+        // Chosen in Settings. Sent every time, since the models' own defaults differ.
+        put("effort", effort.key)
         putJsonObject("format") {
             put("type", "json_schema")
             put("schema", ConsultantPrompt.replySchema)
         }
     }
     // If a safety check declines the request, the API retries it on a fallback model it picks.
+    // (Haiku 5.5 has none: a declined request just stays declined.)
     put("fallbacks", "default")
     // Caches the conversation so far; the next question then re-reads it at a tenth of the price.
     putJsonObject("cache_control") { put("type", "ephemeral") }

@@ -57,7 +57,9 @@ import com.personal.finance.data.EntryType
 import com.personal.finance.data.FinanceRepository
 import com.personal.finance.data.HomeCardSettings
 import com.personal.finance.domain.BudgetPeriod
+import com.personal.finance.domain.Fx
 import com.personal.finance.domain.Ledger
+import com.personal.finance.money.Currencies
 import com.personal.finance.domain.Week
 import com.personal.finance.domain.localDateTime
 import com.personal.finance.money.Money
@@ -89,16 +91,23 @@ class HomeCardData(
     val accounts: List<AccountEntity>,
     val categories: List<CategoryEntity>,
     val timeZone: TimeZone,
+    val fx: Fx,
 ) {
-    private val month = monthEntries.orEmpty()
+    /** This month's entries with amounts in the main currency, for every total. */
+    val monthInMain: List<EntryEntity> = fx.inMain(monthEntries.orEmpty())
+    private val month get() = monthInMain
     val spent: Money = Ledger.spent(month)
     val status = budget?.let { Ledger.budgetStatus(it, spent, period, today) }
     val daysLeft: Int = period.days - period.dayNumber(today) + 1
     val expensesByDate: Map<LocalDate, List<EntryEntity>> =
         month.filter { it.type == EntryType.EXPENSE }.groupBy { it.localDateTime(timeZone).date }
     val spentToday: Money = Money(expensesByDate[today].orEmpty().sumOf { it.amountFen })
+    /** Each balance is in its account's own currency. */
     val visibleAccounts: List<Pair<AccountEntity, Money>> =
         accounts.filterNot { it.archived }.map { it to Ledger.balance(it, allEntries) }
+
+    /** All visible accounts together, in the main currency at today's rate. */
+    val totalBalance: Money = fx.total(visibleAccounts, today)
     val income: Money = Money(month.filter { it.type == EntryType.INCOME }.sumOf { it.amountFen })
 
     /** What can be spent today, from the morning: the budget left before today, spread over the days left. */
@@ -126,8 +135,9 @@ fun rememberHomeCardData(repository: FinanceRepository): HomeCardData {
     val accounts by repository.allAccounts.collectAsState(emptyList())
     val categories by repository.allCategories.collectAsState(emptyList())
     val budget by repository.monthlyBudget.collectAsState(null)
-    return remember(today, period, month, all, accounts, categories, budget) {
-        HomeCardData(today, period, budget, month, all, accounts, categories, tz)
+    val fx by remember { repository.fx(tz) }.collectAsState(Fx.single(Currencies.main))
+    return remember(today, period, month, all, accounts, categories, budget, fx) {
+        HomeCardData(today, period, budget, month, all, accounts, categories, tz, fx)
     }
 }
 
@@ -388,7 +398,7 @@ private fun TodayTop(data: HomeCardData) {
 private fun AccountsTop(data: HomeCardData) {
     val c = LocalFinanceColors.current
     val soft = c.onCard.copy(alpha = 0.82f)
-    val total = Money(data.visibleAccounts.sumOf { it.second.fen })
+    val total = data.totalBalance
     val n = data.visibleAccounts.size
 
     Column(PartPadding) {
@@ -473,7 +483,7 @@ private fun TopCategories(data: HomeCardData) {
     val c = LocalFinanceColors.current
     val soft = c.onCard.copy(alpha = 0.82f)
     val byId = data.categories.associateBy { it.id }
-    val top = data.monthEntries.orEmpty()
+    val top = data.monthInMain
         .filter { it.type == EntryType.EXPENSE && it.categoryId != null }
         .groupBy { CategoryTree.mainId(it.categoryId!!, byId) } // Taxi counts under Transport
         .map { (id, list) -> id to Money(list.sumOf { it.amountFen }) }
@@ -525,7 +535,7 @@ private fun AccountTiles(data: HomeCardData) {
                         Column(Modifier.weight(1f)) {
                             Text(account.name, style = FinanceType.caption, color = soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                balance.formatWhole(),
+                                balance.formatWhole(Currencies.of(account.currency)),
                                 style = FinanceType.figure.copy(fontSize = 16.sp),
                                 color = if (balance.isNegative) OverText else c.onCard,
                                 maxLines = 1,

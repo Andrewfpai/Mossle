@@ -10,6 +10,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val app = application as FinanceApplication
-        setContent { App(app.repository, app.secrets, app.consultant, app.backup) }
+        setContent { App(app.repository, app.secrets, app.consultant, app.backup, app.rates) }
     }
 }

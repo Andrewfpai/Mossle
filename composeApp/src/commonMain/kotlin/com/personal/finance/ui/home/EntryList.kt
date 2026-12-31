@@ -34,6 +34,7 @@ import com.personal.finance.data.EntryEntity
 import com.personal.finance.data.EntryType
 import com.personal.finance.domain.DayGroup
 import com.personal.finance.domain.localDateTime
+import com.personal.finance.money.Currencies
 import com.personal.finance.theme.FinanceType
 import com.personal.finance.theme.LocalFinanceColors
 import com.personal.finance.ui.AmountText
@@ -114,6 +115,7 @@ private fun EntryRow(
     val c = LocalFinanceColors.current
     val category = entry.categoryId?.let(categoryById::get)
     val account = accountById[entry.accountId]?.name ?: "?"
+    val currency = Currencies.of(accountById[entry.accountId]?.currency)
     val at = entry.localDateTime(tz)
     val time = if (showDate) at.date.shortLabel() else at.time.hhmm()
     val isTransfer = entry.type == EntryType.TRANSFER
@@ -149,9 +151,9 @@ private fun EntryRow(
         }
         Spacer(Modifier.width(12.dp))
         when (entry.type) {
-            EntryType.EXPENSE -> AmountText(entry.amount, FinanceType.figure, c.text)
-            EntryType.INCOME -> AmountText(entry.amount, FinanceType.figure, c.icon, prefix = "+")
-            EntryType.TRANSFER -> AmountText(entry.amount, FinanceType.figure, c.text2)
+            EntryType.EXPENSE -> AmountText(entry.amount, FinanceType.figure, c.text, currency = currency)
+            EntryType.INCOME -> AmountText(entry.amount, FinanceType.figure, c.icon, prefix = "+", currency = currency)
+            EntryType.TRANSFER -> AmountText(entry.amount, FinanceType.figure, c.text2, currency = currency)
         }
     }
 }
