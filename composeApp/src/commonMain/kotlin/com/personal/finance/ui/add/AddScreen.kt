@@ -172,7 +172,7 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
     val currency = Currencies.of(accountId?.let(accountById::get)?.currency ?: Currencies.main.code)
     val toCurrency = Currencies.of(toAccountId?.let(accountById::get)?.currency ?: currency.code)
     val crossCurrency = type == EntryType.TRANSFER && toCurrency.code != currency.code
-    val estimatedReceived = if (crossCurrency) fx.convert(AmountKeypad.amount(input).fen, currency, toCurrency, date)?.let(::Money) else null
+    val estimatedReceived = if (crossCurrency) fx.convert(AmountKeypad.amount(input, currency).fen, currency, toCurrency, date)?.let(::Money) else null
     val received = if (!crossCurrency) null else if (receivedText.isBlank()) estimatedReceived else Money.parse(receivedText)
 
     // Start on the account used last time, so logging is one tap shorter.
@@ -219,17 +219,17 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
         if (list.any { it.id == s.accountId }) accountId = s.accountId
         if (s.toAccountId != null && list.any { it.id == s.toAccountId }) toAccountId = s.toAccountId
         // Keep an amount that was already typed; otherwise use the usual one.
-        if (AmountKeypad.amount(input) == Money.ZERO) input = keypadText(s.amount)
+        if (AmountKeypad.amount(input, currency) == Money.ZERO && !AmountKeypad.hasOperator(input)) input = keypadText(s.amount)
         focus.clearFocus()
     }
     // Rupiah and yen have no decimals: drop any typed when switching to such an account.
     LaunchedEffect(currency) {
-        if (currency.decimals == 0 && '.' in input) input = input.substringBefore('.')
+        if (currency.decimals == 0 && '.' in input) input = AmountKeypad.dropDecimals(input)
     }
 
     val draft = EntryDraft(
         type = type,
-        amount = AmountKeypad.amount(input),
+        amount = AmountKeypad.amount(input, currency),
         categoryId = categoryId,
         accountId = accountId,
         toAccountId = toAccountId,
@@ -237,7 +237,7 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
         occurredAt = Instant.DISTANT_PAST, // set at save time
         received = received,
     )
-    val problem = draft.problem() ?: if (crossCurrency && received == null) "Enter what arrives in ${toCurrency.code}" else null
+    val problem = AmountKeypad.problem(input, currency) ?: draft.problem() ?: if (crossCurrency && received == null) "Enter what arrives in ${toCurrency.code}" else null
 
     fun save() {
         if (saving || problem != null) return
@@ -296,6 +296,19 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
                 }
 
                 val shown = AmountKeypad.display(input, currency)
+                AmountKeypad.expression(input)?.let { sum ->
+                    // The sum as typed; a long one keeps its end in view.
+                    Text(
+                        sum,
+                        style = FinanceType.figure.copy(fontWeight = FontWeight.Normal),
+                        color = c.text3,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .padding(top = 10.dp)
+                            .horizontalScroll(rememberScrollState(), reverseScrolling = true),
+                    )
+                }
                 Text(
                     buildAnnotatedString {
                         append(shown.typed)
@@ -303,7 +316,7 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
                     },
                     style = FinanceType.figureHero,
                     color = c.text,
-                    modifier = Modifier.padding(top = 10.dp),
+                    modifier = Modifier.padding(top = if (AmountKeypad.hasOperator(input)) 2.dp else 10.dp),
                 )
 
                 NoteField(note = note, onNote = { note = it })
@@ -391,7 +404,7 @@ fun AddScreen(repository: FinanceRepository, onClose: () -> Unit, editing: Entry
             onKey = { key -> focus.clearFocus(); input = AmountKeypad.press(input, key, currency) },
             onBackspace = { input = AmountKeypad.backspace(input) },
             onClear = { input = "" },
-            message = saveError ?: problem?.takeIf { draft.amount.fen > 0 },
+            message = saveError ?: AmountKeypad.problem(input, currency) ?: problem?.takeIf { draft.amount.fen > 0 },
             saveLabel = when {
                 editing != null -> "Save changes"
                 type == EntryType.EXPENSE -> "Save expense"
@@ -845,7 +858,7 @@ private fun KeypadPanel(
             .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("123", "456", "789", ".0⌫").forEach { row ->
+            listOf("123+", "456−", "789×", ".0⌫÷").forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     row.forEach { key ->
                         val isBackspace = key == '⌫'
@@ -868,7 +881,7 @@ private fun KeypadPanel(
                             if (isBackspace) {
                                 Icon(FinanceIcons.Backspace, contentDescription = "Delete", tint = c.text, modifier = Modifier.size(22.dp))
                             } else {
-                                Text(key.toString(), style = FinanceType.figureKey, color = c.text)
+                                Text(key.toString(), style = FinanceType.figureKey, color = if (key in "+−×÷") c.text2 else c.text)
                             }
                         }
                     }
